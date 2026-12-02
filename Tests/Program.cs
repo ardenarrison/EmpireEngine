@@ -2041,8 +2041,8 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
           resolutionField.OptionLabels[^1].StartsWith("16384 x 16384") && resolutionField.DefaultJson == "\"Grid256\"",
           "Water's resolution is a dropdown from 256 to 16384, doubling each step, starting at 256");
     var qualityField = ScriptFields.Describe(waterAssembly.GetType("Water")!).Single(f => f.Name == "Quality");
-    Check(qualityField.Kind == ScriptFieldKind.Enum && qualityField.DefaultJson == "\"High\"" && qualityField.OptionLabels.Contains("Ultra (32 waves)"),
-          "Water's simulation quality is a dropdown, High (16 waves) by default");
+    Check(qualityField.Kind == ScriptFieldKind.Enum && qualityField.DefaultJson == "\"High\"" && qualityField.OptionLabels.Contains("Ultra (196,000 waves)"),
+          "Water's simulation quality is a dropdown, High by default");
     Check(seaRenderer.Mesh!.Meshes[0].Material.NormalImage is { Width: 256 } && Part(SeaVertices(), 6, 2).Any(u => u != 0f),
           "Water has a ripple texture with coordinates that follow the surface");
     var seaColors = Part(SeaVertices(), 8, 4);
@@ -2054,6 +2054,211 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
     Check(seaColors.Length == 512 * 512 * 4 && Part(SeaVertices(), 4, 1).All(y => y > 0f),
           "the water has colors and upward-facing normals");
     Check(notSea.Components.OfType<MeshRenderer>().Single().Mesh is null, "Water leaves a shape that isn't a plane alone");
+
+    // A pond on a 20 x 20 plane, its settings given as saved field values, and its heights across the water.
+    (Scene, SceneObject) Pond(params (string Field, string Json)[] settings)
+    {
+        var scene = new Scene();
+        var pond = new SceneObject { Name = "Pond", Scale = new(10, 1, 10) };
+        pond.Components.Add(new MeshRenderer { Model = "plane" });
+        var script = new ScriptComponent { ScriptName = "Water" };
+        foreach (var (field, json) in settings) script.Fields[field] = json;
+        pond.Components.Add(script);
+        scene.Add(pond);
+        return (scene, pond);
+    }
+    float[] PondVertices(SceneObject pond) => pond.Components.OfType<MeshRenderer>().Single().Pose!.Vertices![0]!;
+    // The values at the grid points of a 256 x 256 pond that are inside a part of it (x and z from -10 to 10).
+    IEnumerable<float> Within(SceneObject pond, int offset, Func<float, float, bool> part)
+    {
+        var vertices = PondVertices(pond);
+        for (int i = 0; i < 256 * 256; i++)
+            if (part((i % 256 / 255f * 2f - 1f) * 10f, (i / 256 / 255f * 2f - 1f) * 10f))
+                yield return vertices[i * 12 + offset];
+    }
+    void Run(Scene scene, int frames) { for (int f = 0; f < frames; f++) SceneUpdate.Update(scene, 1f / 60f); }
+    float Highest(SceneObject pond) => Within(pond, 1, (_, _) => true).Max(MathF.Abs);
+
+    var (windScene, windPond) = Pond(("WindSpeed", "3"));
+    ScriptRuntime.Load(windScene, new[] { waterAssembly });
+    Run(windScene, 3);
+    float breeze = Highest(windPond);
+    (windScene, windPond) = Pond(("WindSpeed", "8"));
+    ScriptRuntime.Load(windScene, new[] { waterAssembly });
+    Run(windScene, 3);
+    Check(breeze > 0.01f && Highest(windPond) > breeze * 3f, $"a stronger wind raises a higher sea ({breeze:F2} to {Highest(windPond):F2})");
+
+    // Foam lingers, so see that it doesn't pile up until it covers the sea.
+    var (foamScene, foamPond) = Pond();
+    ScriptRuntime.Load(foamScene, new[] { waterAssembly });
+    Run(foamScene, 60 * 8);
+    float covered = Within(foamPond, 8, (_, _) => true).Count(red => red > 0.4f) / (256f * 256f);
+    Check(covered is > 0.003f and < 0.12f, $"after a while foam still covers only a little of the sea ({covered:P1})");
+
+    // Ripples, wakes and splashes, on water with no waves of its own.
+    var (pondScene, pondObject) = Pond(("WaveHeight", "0"));
+    var dropped = new SceneObject { Name = "Crate", Position = new(0, 3, 0) };
+    dropped.Components.Add(new BoxCollider { Size = new(1.2f, 1.2f, 1.2f) });
+    pondScene.Add(dropped);
+    ScriptRuntime.Load(pondScene, new[] { waterAssembly });
+    Run(pondScene, 5);
+    Check(Highest(pondObject) == 0f, "water with no waves lies flat while nothing touches it");
+    while (dropped.Position.Y > 0f) { dropped.Position -= new Vector3(0, 0.1f, 0); Run(pondScene, 1); }
+    Run(pondScene, 2);
+    Check(pondScene.All.Any(o => o.Name == "Water spray" && o.Components.OfType<ParticleSystem>().Single().ParticleCount > 0),
+          "it splashes spray into the air");
+    Run(pondScene, 58);
+    Func<float, float, bool> away = (x, z) => MathF.Sqrt(x * x + z * z) is > 1.5f and < 4f;
+    float ring = Within(pondObject, 1, away).Max(MathF.Abs);
+    Check(ring > 0.003f, $"something dropped into the water sends out ripples ({ring:F3})");
+    Func<float, float, bool> middle = (x, z) => x * x + z * z < 1f;
+    Check(Within(pondObject, 8, middle).Max() > 0.5f, "the splash leaves foam");
+    Run(pondScene, 60);
+    Check(Within(pondObject, 8, middle).Max() > 0.2f, "foam lingers after what made it has stopped");
+    Run(pondScene, 60 * 25);
+    Check(Highest(pondObject) < 0.002f && Within(pondObject, 8, middle).Max() < 0.2f, "ripples and foam die away");
+    for (int f = 0; f < 90; f++) { dropped.Position += new Vector3(0.07f, 0, 0); Run(pondScene, 1); }
+    Check(Within(pondObject, 1, (x, z) => x is > 0f and < 4f && MathF.Abs(z) is > 0.8f and < 3f).Max(MathF.Abs) > 0.002f,
+          "something moving through the water leaves a wake");
+    pondScene.Remove(dropped);
+    Run(pondScene, 60 * 25);
+    var pondWater = pondObject.Components.Single(c => c.GetType().Name == "Water");
+    pondWater.GetType().GetMethod("AddRipple")!.Invoke(pondWater, new object[] { new Vector3(5, 0, 5), 0.6f, 0.15f });
+    Run(pondScene, 10);
+    Check(Within(pondObject, 1, (x, z) => MathF.Abs(x - 5) < 1.5f && MathF.Abs(z - 5) < 1.5f).Max(MathF.Abs) > 0.005f &&
+          Within(pondObject, 1, (x, z) => x < -3f).Max(MathF.Abs) < 0.001f, "a script can make a ripple where it likes");
+    var (calmScene, calmPond) = Pond(("WaveHeight", "0"), ("Wakes", "0"));
+    var calmCrate = new SceneObject { Name = "Crate", Position = new(-3, 0, 0) };
+    calmCrate.Components.Add(new BoxCollider());
+    calmScene.Add(calmCrate);
+    ScriptRuntime.Load(calmScene, new[] { waterAssembly });
+    for (int f = 0; f < 30; f++) { calmCrate.Position += new Vector3(0.1f, 0, 0); Run(calmScene, 1); }
+    Check(Highest(calmPond) == 0f, "with Wakes at 0 nothing disturbs the water");
+
+    // Something under one half of the water: shallows there.
+    var (shoreScene, shorePond) = Pond();
+    var bank = new SceneObject { Name = "Bank", Position = new(-5, -0.7f, 0) };
+    bank.Components.Add(new BoxCollider { Size = new(10, 0.5f, 22) });   // its top is 0.45 under the water
+    shoreScene.Add(bank);
+    ScriptRuntime.Load(shoreScene, new[] { waterAssembly });
+    Run(shoreScene, 3);
+    Func<float, float, bool> shallows = (x, z) => x < -2f, deeps = (x, z) => x > 2f;
+    Check(Within(shorePond, 11, shallows).Average() < 0.7f && Within(shorePond, 11, deeps).Average() > 0.95f,
+          "water over a bank is clearer than deep water");
+    Check(Within(shorePond, 9, shallows).Average() > Within(shorePond, 9, deeps).Average() + 0.05f, "and has the shallow color");
+    float Spread(IEnumerable<float> heights) => heights.Max() - heights.Min();
+    Check(Spread(Within(shorePond, 1, deeps)) > Spread(Within(shorePond, 1, shallows)) * 1.1f, "waves are lower in the shallows");
+    // Terrain and objects with no collider are met too.
+    var (landScene, landPond) = Pond();
+    var island = new SceneObject { Name = "Island", Position = new(5, 0, 5) };
+    island.Components.Add(new MeshRenderer { Model = "builtin:Cube" });
+    island.Scale = new(4, 2, 4);
+    var ground = new Terrain { Width = 8f, Length = 20f, Height = 1f, Resolution = 33 };
+    var shelf = new SceneObject { Name = "Ground", Position = new(-6, -0.4f, 0) };   // flat, 0.4 under the water
+    shelf.Components.Add(ground);
+    landScene.Add(island);
+    landScene.Add(shelf);
+    var loader = Engine.Core.Physics.PhysicsWorld.ModelLoader!;
+    Engine.Core.Physics.PhysicsWorld.ModelLoader = path => Primitives.IsBuiltIn(path) ? Primitives.Get(path) : loader(path);
+    ScriptRuntime.Load(landScene, new[] { waterAssembly });
+    Run(landScene, 30);
+    Func<float, float, bool> overShelf = (x, z) => x < -4f, open = (x, z) => x is > 0f and < 3f && z < -3f;
+    Check(Within(landPond, 11, overShelf).Average() < 0.7f && Within(landPond, 11, open).Average() > 0.95f, "water is shallow over terrain");
+    Func<float, float, bool> aroundIsland = (x, z) => MathF.Max(MathF.Abs(x - 5), MathF.Abs(z - 5)) is > 2.02f and < 2.3f;
+    Check(Within(landPond, 8, aroundIsland).Average() > Within(landPond, 8, open).Average() + 0.1f,
+          "foam washes around a model that has no collider");
+    float shelfSpread = Spread(Within(landPond, 1, overShelf));
+    shelf.Position = new(-6, -5f, 0);
+    Run(landScene, 60);
+    Check(Within(landPond, 11, overShelf).Average() > 0.95f && Spread(Within(landPond, 1, overShelf)) > shelfSpread * 1.1f,
+          "moving the ground while playing changes the shallows");
+
+    // Waves run up onto sloping land, lying on it, and drain back.
+    float[] Climb(string runUp)
+    {
+        var (scene, pond) = Pond(("WaveHeight", "0.5"), ("RunUp", runUp), ("Choppiness", "0"));
+        var slope = new Terrain { Width = 20f, Length = 22f, Height = 2f, Resolution = 65 };
+        for (int z = 0; z < 65; z++)
+            for (int x = 0; x < 65; x++)
+                slope.SetHeight01(x, z, (64 - x) / 64f);   // from 2 high at x = -10 down to 0 at x = 10
+        var beach = new SceneObject { Name = "Beach", Position = new(0, -1, 0) };   // meets still water at x = 0
+        beach.Components.Add(slope);
+        scene.Add(beach);
+        ScriptRuntime.Load(scene, new[] { waterAssembly });
+        // The highest and the lowest that water reached above the ground, over some time, between 0.15 and 0.2 above still water.
+        float most = 0f, least = 1f;
+        for (int f = 0; f < 60 * 12; f++)
+        {
+            Run(scene, 1);
+            if (f % 15 != 0) continue;
+            var vertices = PondVertices(pond);
+            int wet = 0, all = 0;
+            for (int i = 0; i < 256 * 256; i++)
+            {
+                float x = (i % 256 / 255f * 2f - 1f) * 10f, ground = -x / 10f;
+                if (ground is < 0.15f or > 0.2f) continue;
+                all++;
+                if (vertices[i * 12 + 1] > ground) wet++;
+            }
+            most = MathF.Max(most, wet / (float)all);
+            least = MathF.Min(least, wet / (float)all);
+        }
+        return [most, least];
+    }
+    var surging = Climb("1");
+    var still = Climb("0");
+    Check(surging[0] > 0.8f && surging[1] < 0.2f, $"waves run up onto the land and drain back ({surging[0]:P0} wet at most, {surging[1]:P0} at least)");
+    Check(still[0] < surging[0] * 0.5f, $"with RunUp at 0 they stay at the shore ({still[0]:P0})");
+
+    // A wall in the water sends ripples back, and shields what is behind it.
+    float Behind(bool walled)
+    {
+        var (scene, pond) = Pond(("WaveHeight", "0"));
+        if (walled)
+        {
+            var wall = new SceneObject { Name = "Wall", Scale = new(0.4f, 2f, 20f) };
+            wall.Components.Add(new MeshRenderer { Model = "builtin:Cube" });
+            scene.Add(wall);
+        }
+        ScriptRuntime.Load(scene, new[] { waterAssembly });
+        Run(scene, 3);
+        var water = pond.Components.Single(c => c.GetType().Name == "Water");
+        water.GetType().GetMethod("AddRipple")!.Invoke(water, new object[] { new Vector3(-2, 0, 0), 0.8f, 0.2f });
+        float most = 0f;
+        for (int f = 0; f < 150; f++)
+        {
+            Run(scene, 1);
+            if (f % 10 == 0) most = MathF.Max(most, Within(pond, 1, (x, z) => x is > 1f and < 3f && MathF.Abs(z) < 2f).Max(MathF.Abs));
+        }
+        return most;
+    }
+    float clear = Behind(false), shielded = Behind(true);
+    Check(clear > 0.003f && shielded < clear * 0.1f, $"ripples bounce off a wall instead of passing through ({clear:F4} open, {shielded:F4} behind)");
+
+    // Rigidbodies float by their weight.
+    (float Height, float Tilt) Settle(float mass, float buoyancy = 1f)
+    {
+        var (scene, _) = Pond(("WaveHeight", "0"), ("Buoyancy", buoyancy.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var box = new SceneObject
+        {
+            Name = "Box", Position = new(1, 1, 1), Scale = new(2, 1, 2),
+            Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.5f),
+        };
+        box.Components.Add(new MeshRenderer { Model = "builtin:Cube" });
+        box.Components.Add(new BoxCollider());
+        box.Components.Add(new Rigidbody { Mass = mass });
+        scene.Add(box);
+        ScriptRuntime.Load(scene, new[] { waterAssembly });
+        Run(scene, 60 * 12);
+        return (box.Position.Y, MathF.Acos(Math.Clamp(Vector3.Transform(Vector3.UnitY, box.Rotation).Y, -1f, 1f)));
+    }
+    var half = Settle(2000f);   // half as dense as water, so half under
+    var light = Settle(1200f);
+    Check(MathF.Abs(half.Height) < 0.15f && light.Height > half.Height + 0.1f,
+          $"a rigidbody floats, higher when it is lighter ({half.Height:F2}, {light.Height:F2})");
+    Check(half.Tilt < 0.15f, $"and settles level ({half.Tilt:F2} radians)");
+    Check(Settle(12000f).Height < -2f && Settle(2000f, 0f).Height < -2f, "a heavy one sinks, and with Buoyancy at 0 everything does");
+
     Engine.Core.Physics.PhysicsWorld.ModelLoader = previousLoader;
 
     Engine.Scripting.Build.Packages.SetEnabled(project, "Water", false);

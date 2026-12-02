@@ -67,7 +67,7 @@ public class Hazard : Behaviour
 <p>Inside a component, <code>Object</code> is the object it's on and <code>GetComponent&lt;T&gt;()</code> finds its neighbours.</p>
 
 <h2>Drawing your own mesh</h2>
-<p>A component can replace what an object's Mesh draws by setting <code>MeshRenderer.Mesh</code> to a model built in code, and animate it by updating <code>MeshRenderer.Pose</code> every frame without building a new mesh. Neither is saved with the scene. The Water package does exactly this; its source in <code>Packages/Water/Water.cs</code> is a complete example, including working out the surface on background threads.</p>
+<p>A component can replace what an object's Mesh draws by setting <code>MeshRenderer.Mesh</code> to a model built in code, and animate it by updating <code>MeshRenderer.Pose</code> every frame without building a new mesh. Neither is saved with the scene. The Water package does exactly this; its source in <code>Packages/Water/</code> is a complete example, including working out the surface on background threads.</p>
 
 <h2>When it throws</h2>
 <p>As with scripts, an exception in <code>Start</code> or <code>Update</code> is printed and that component stops running. It stays on the object, so other scripts can still read its fields.</p>

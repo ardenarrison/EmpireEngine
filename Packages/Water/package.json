@@ -1,6 +1,6 @@
 {
   "id": "Water",
   "name": "Water",
-  "version": "1.5.0",
-  "description": "Adds a Water component. Put it on an object with a plane Mesh and the plane becomes rolling, see-through water with crests, foam and sky reflections while the game plays. Planes only for now."
+  "version": "2.0.0",
+  "description": "Adds a Water component. Put it on an object with a plane Mesh and the plane becomes a wind-driven sea while the game plays, that meets terrain and objects with shallows, shores and lingering foam, makes ripples, wakes and splashes where things move through it, and floats rigidbodies. Planes only for now."
 }
