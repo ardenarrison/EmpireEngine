@@ -26,27 +26,55 @@
 <p><strong>Uninstalling</strong> deletes the DLL. Objects that use the package's components keep their settings and work again if you install it later. If an installed package is missing from the editor (say, a project opened with an older editor), the project keeps using the DLL it already has.</p>
 
 <h2>The Water package</h2>
-<p>Adds a <strong>Water</strong> component. Put it on an object whose Mesh is a flat plane (any plane model, such as one you exported from Blender) and, while the game plays, the plane becomes rolling, see-through water with crests, foam and sky reflections. Planes only, for now.</p>
-<p>The sea is a sum of Gerstner waves, from long swells down to short chop, mostly travelling with the wind. Foam forms where crests pinch together, and a scrolling ripple texture adds detail finer than the grid. Wave sizes are in world units, so scaling the object makes more water, not bigger waves.</p>
+<p>Adds a <strong>Water</strong> component. Put it on an object whose Mesh is a flat plane (any plane model, such as one you exported from Blender) and, while the game plays, the plane becomes a moving, see-through sea with foam and sky reflections. Planes only, for now. Wave sizes are in world units, so scaling the object makes more water, not bigger waves.</p>
+
+<h3>The sea</h3>
+<p>The waves come from a wind-driven ocean spectrum: thousands of waves, most of their energy near one wave length and spread around the wind, added together with fast Fourier transforms. Set <em>Wave Height</em> and <em>Wave Length</em> yourself, or set <em>Wind Speed</em> and let the wind decide both: 3 is a light breeze, 8 a fresh one, 15 a rough sea whose longest waves are far apart, which needs a large plane to show.</p>
+<p>Foam forms where crests pinch together, then lingers, drifts downwind and thins out into lace.</p>
+
+<h3>Terrain and objects</h3>
+<p>The water meets the terrain and every object that has a mesh or a collider, using the shape as it is drawn (or the collider's shape when there is no mesh). Colliders are not needed. Trigger colliders without a mesh are ignored.</p>
+<ul>
+  <li><strong>Shallows and shores.</strong> Over terrain and still objects, shallow water is clearer and takes the shallow color, and long waves die down. Waves surge up onto the land in a thin sheet that follows the ground, with foam at its leading edge, and drain back; <em>Run Up</em> sets how far. Foam also washes around anything standing in the water, and ripples bounce off it. When ground or objects change during play, the water catches up within a moment.</li>
+  <li><strong>Ripples, wakes and splashes.</strong> Moving things leave wakes, bobbing things make rings, and things that fall in splash, with spray and foam. Whether physics or a script moves them makes no difference.</li>
+  <li><strong>Floating.</strong> Objects with a Rigidbody (not kinematic, with gravity on) are held up by the water, rock with the waves and slow down in it. Mass decides how they float: 1000 per cubic unit of the object's box is as dense as water, lighter things ride higher (never less than about a quarter under), and heavier ones sink. 2D rigidbodies don't float.</li>
+</ul>
+<p>Water does not push things sideways, and ocean waves don't bounce off shores; only ripples do. The surges are an effect that follows the shore, not a simulation of water flowing: they don't fill or empty pools.</p>
+
+<h3>From scripts</h3>
+<pre><code class="language-cs">var water = sea.GetComponent&lt;Water&gt;();
+float surface = water.HeightAt(Object.Position);   // the water's world height there
+
+// A ripple without an object, for rain or an explosion:
+// where, how wide, and how far the water is pushed down (world units)
+water.AddRipple(hit.Point, 0.5f, 0.1f);</code></pre>
+
+<h3>Settings</h3>
 <div class="table-wrap"><table>
   <thead><tr><th>Setting</th><th>Default</th><th>Meaning</th></tr></thead>
   <tbody>
     <tr><td>Wave Height</td><td>0.25</td><td>How high the waves rise, overall</td></tr>
-    <tr><td>Wave Length</td><td>8</td><td>Distance between the longest waves' crests; shorter waves are added below it</td></tr>
+    <tr><td>Wave Length</td><td>8</td><td>Distance between the crests of the waves with the most energy; there are longer and many shorter ones around it</td></tr>
+    <tr><td>Wind Speed</td><td>0</td><td>Above 0, in units (meters) per second, it sets the wave height and length in place of the two settings above</td></tr>
     <tr><td>Wave Speed</td><td>1</td><td>1 moves like real water of those lengths; 2 twice as fast</td></tr>
     <tr><td>Choppiness</td><td>0.6</td><td>0 gives round swells, 1 sharp crests</td></tr>
-    <tr><td>Wind Direction</td><td>30</td><td>The way most waves travel, in degrees around the up axis</td></tr>
-    <tr><td>Quality</td><td>High</td><td>Waves added together: Low 4, Medium 8, High 16, Ultra 32. More looks less repetitive and costs more.</td></tr>
+    <tr><td>Wind Direction</td><td>30</td><td>The way most waves travel and foam drifts, in degrees around the up axis</td></tr>
+    <tr><td>Quality</td><td>High</td><td>How finely the sea is worked out: Low 8,000 waves, Medium 12,000, High 49,000, Ultra 196,000. Higher costs more CPU time.</td></tr>
     <tr><td>Seed</td><td>1</td><td>A different number gives a different arrangement of waves</td></tr>
-    <tr><td>Resolution</td><td>256 × 256</td><td>Grid points per side. 512 is fine on most machines, 1024 is slow on weaker ones, and above that is impractical. A size that won't fit in memory falls back to the largest that does.</td></tr>
-    <tr><td>Ripples, Ripple Size</td><td>0.6, 2</td><td>Strength of the fine ripples (0 to 1) and the width of one ripple tile in world units</td></tr>
+    <tr><td>Resolution</td><td>256 × 256</td><td>Grid points per side. 512 is fine on most machines, 1024 is slow on weaker ones, and above that is impractical. A size that won't fit in memory falls back to the largest that does. Waves too small for the grid to show are left out.</td></tr>
+    <tr><td>Ripples, Ripple Size</td><td>0.6, 2</td><td>Strength of the fine ripples in the surface texture (0 to 1) and the width of one tile of them in world units</td></tr>
     <tr><td>Smoothness</td><td>0.92</td><td>1 is mirror-like, lower is duller</td></tr>
-    <tr><td>Foam</td><td>0.6</td><td>How much foam forms on pinched crests, 0 to 1</td></tr>
-    <tr><td>Opacity</td><td>0.85</td><td>1 is solid; lower shows what's under the water</td></tr>
-    <tr><td>Deep Color, Shallow Color, Foam Color</td><td>blues, white</td><td>Troughs are darker, crests lighter</td></tr>
+    <tr><td>Foam</td><td>0.6</td><td>How much foam forms, 0 to 1; 0 for none</td></tr>
+    <tr><td>Foam Life</td><td>4</td><td>Seconds foam lingers before most of it is gone</td></tr>
+    <tr><td>Wakes</td><td>1</td><td>How strongly objects disturb the water; 0 turns it off</td></tr>
+    <tr><td>Run Up</td><td>1</td><td>How high waves surge up the land: 1 is about three quarters of the wave height above still water, 0 keeps the water level at the shore</td></tr>
+    <tr><td>Buoyancy</td><td>1</td><td>How strongly the water holds rigidbodies up; 2 floats them twice as high, 0 lets them sink through</td></tr>
+    <tr><td>Opacity</td><td>0.85</td><td>1 is solid; lower shows what's under the water. The shallows are clearer still.</td></tr>
+    <tr><td>Color Depth</td><td>3</td><td>Water this deep or deeper has the deep color</td></tr>
+    <tr><td>Deep Color, Shallow Color, Foam Color</td><td>blues, white</td><td>Shallow Color also shows through the thin tops of waves</td></tr>
   </tbody>
 </table></div>
-<p>The surface is worked out on background threads across all CPU cores while the previous frame is drawn, so it adds little to the frame time.</p>
+<p>The surface is worked out on background threads across the CPU's cores while the previous frame is drawn.</p>
 
 <h2>Writing a package</h2>
 <p>Packages live in the repository's <code>Packages/</code> folder, one subfolder each. The editor's build copies that folder next to the editor, and the Package Manager lists every subfolder that has a <code>package.json</code>.</p>
@@ -73,7 +101,7 @@
   <li>Bump <code>version</code> when you change a package, so projects rebuild it.</li>
   <li>A project script with the same class name as a package class wins.</li>
 </ul>
-<p>Use <code>Packages/Water/Water.cs</code> as a worked example of a substantial package.</p>
+<p>Use <code>Packages/Water/</code> as a worked example of a substantial package.</p>
 
 </article>
 </body>
