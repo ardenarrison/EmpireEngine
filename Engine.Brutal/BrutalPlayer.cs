@@ -32,8 +32,11 @@ public sealed class BrutalPlayer
         _graphics = GraphicsApis.Resolve(graphics);
     }
 
-    public void Run(Scene scene, string title = "Empire Engine")
+    // options is how the window opens, from the command line (see WindowOptions); without any, it is a 1280 x 720 window.
+    public void Run(Scene scene, string title = "Empire Engine", WindowOptions? options = null)
     {
+        options ??= new WindowOptions();
+        var (width, height) = options.Size;
         if (_graphics == GraphicsApi.Vulkan) BundledVulkan.Prepare();
         if (!Glfw.Init())
             throw new InvalidOperationException("GLFW failed to initialize");
@@ -43,12 +46,14 @@ public sealed class BrutalPlayer
             var window = Glfw.CreateWindow(new GlfwWindow.CreateInfo
             {
                 Title = title,
-                Size = new int2(1280, 720),
+                Size = new int2(width, height),
             });
             AppIcon.Apply(window);
+            var fullscreen = new FullscreenToggle(new int2(width, height));
+            if (options.Fullscreen == true) fullscreen.Enter(window, options.HasSize ? new int2(width, height) : null);
             try
             {
-                RenderLoop(window, scene);
+                RenderLoop(window, scene, fullscreen, options.HasSize && _graphics == GraphicsApi.Metal, width, height);
             }
             finally
             {
@@ -61,18 +66,19 @@ public sealed class BrutalPlayer
         }
     }
 
-    private void RenderLoop(GlfwWindow window, Scene scene)
+    // exactPixels: the game draws exactly the pixels of the size it was asked for (see GlfwAppWindow)
+    private void RenderLoop(GlfwWindow window, Scene scene, FullscreenToggle fullscreen, bool exactPixels, int width, int height)
     {
         // Declaration order matters: renderer, then shaders, then context (disposed in reverse).
-        var appWindow = new GlfwAppWindow(window);
-        using IGraphicsContext ctx = _graphics == GraphicsApi.Metal ? new Metal.MetalContext(appWindow) : new VulkanContext(appWindow, 1280, 720);
+        var appWindow = new GlfwAppWindow(window, exactPixels);
+        using IGraphicsContext ctx = _graphics == GraphicsApi.Metal ? new Metal.MetalContext(appWindow) : new VulkanContext(appWindow, width, height);
         using var shaders = new ShaderLibrary((ctx as VulkanContext)?.Device, _compiledShaders);
         using var renderer = SceneRenderers.Create(ctx, shaders);
-        using var uiCanvas = new Canvas2D(ctx, shaders, Canvas2D.DefaultFont(), UiFontSize, window.ContentScale.X);
+        using var uiCanvas = new Canvas2D(ctx, shaders, Canvas2D.DefaultFont(), UiFontSize, appWindow.ContentScale);
 
         // Every game opens with the Empire Engine and BRUTAL logos, before anything else loads or runs (the BRUTAL
         // License requires it). It can't be skipped.
-        SplashScreen.Run(ctx, shaders, window, uiCanvas);
+        SplashScreen.Run(ctx, shaders, appWindow, uiCanvas);
         if (window.ShouldClose) return;
 
         var models = scene.All
@@ -129,10 +135,11 @@ public sealed class BrutalPlayer
             scroll = 0f;
             return amount;
         });
-        var fullscreen = new FullscreenToggle();
 
+        var limiter = new FrameLimiter();
         while (!window.ShouldClose)
         {
+            limiter.Wait(Time.targetFrameRate);   // before the frame's time is read, so a game's own pacing is part of it
             Glfw.PollEvents();
             fullscreen.Update(window);
             if (ctx.IsMinimized)
@@ -199,7 +206,7 @@ public sealed class BrutalPlayer
             uiCanvas.Begin();
             UiRenderer.Draw(scene, uiCanvas, gameArea);
             var points = new float2(Math.Max(window.Size.X, 1), Math.Max(window.Size.Y, 1));
-            var pixelScale = new float2(window.FramebufferSize.X / points.X, window.FramebufferSize.Y / points.Y);
+            var pixelScale = new float2(appWindow.FramebufferSize.X / points.X, appWindow.FramebufferSize.Y / points.Y);
             renderer.EndFrame(pass => uiCanvas.Render(pass, points.X, points.Y, pixelScale));
         }
 

@@ -66,6 +66,7 @@ GameData/
 <ul>
   <li>The game opens in a window and plays its start scene through the scene's first camera (if a scene has no camera, the view orbits the scene).</li>
   <li><kbd>F11</kbd> switches between a window and fullscreen. Fullscreen uses the monitor's largest 16:9 mode; other shapes are letterboxed.</li>
+  <li>The window's size and fullscreen can be set on the command line, as in Unity (see <a href="#command-line">below</a>).</li>
   <li>Save games go in <code>&lt;application data&gt;/&lt;game name&gt;/Saves/</code>.</li>
   <li>If a script fails to load, the game prints the errors and exits.</li>
 </ul>
@@ -73,6 +74,24 @@ GameData/
   <li>The game uses Empire Engine's crown icon: on its <code>.exe</code> and taskbar button on Windows, its window on Linux, and in the Dock on macOS.</li>
   <li><strong>Every game opens with a splash screen</strong> showing the Empire Engine and BRUTAL logos and BRUTAL's copyright notice, for about 3.5 seconds, before any scene loads or script runs. It can't be turned off or skipped: the BRUTAL License requires the BRUTAL logo in every product built with it. See <a href="#the-splash-screen">below</a>.</li>
   <li>The game's <a href="game-ui.html">UI</a> is drawn over the game view and works exactly as in the editor's play mode. Its font is built into the engine, so there's nothing extra to ship.</li>
+</ul>
+
+<h3 id="command-line">Command-line options</h3>
+<pre><code class="language-sh">./StarFighter -screen-width 1280 -screen-height 720 -screen-fullscreen 0</code></pre>
+<table>
+  <thead><tr><th>Option</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>-screen-width</code> <em>pixels</em></td><td>The width the game draws at. With no <code>-screen-height</code>, the height is set to make 16:9.</td></tr>
+    <tr><td><code>-screen-height</code> <em>pixels</em></td><td>The height the game draws at. With no <code>-screen-width</code>, the width is set to make 16:9.</td></tr>
+    <tr><td><code>-screen-fullscreen</code> <em>1 or 0</em></td><td>1 starts in fullscreen, 0 in a window. <kbd>F11</kbd> still switches. <code>true</code> and <code>false</code> work too.</td></tr>
+    <tr><td><code>-target-framerate</code> <em>frames per second</em></td><td>Holds the game to at most this many frames per second; 0 is no limit. A game that waits for the display (vsync, as games do) is already held to the display's refresh, so this is for holding a 120 Hz display to 60, or saving power. Scripts can set <code>Time.targetFrameRate</code>.</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>Sizes are from 160 to 16384. <code>--screen-width 1280</code> and <code>-screen-width=1280</code> work as well, and the names ignore case. Anything that can't be used is ignored with a message printed, and other arguments are left for the game.</li>
+  <li>With a size, the game draws exactly that many pixels, even on a Retina screen where it would otherwise draw twice as many, and the display stretches the picture to fill the window. That makes <code>-screen-width 1280 -screen-height 720</code> a way to force 720p. The window can't be larger than the screen, and the game view is always 16:9, so other shapes are letterboxed. Drawing at exact pixels is done with Metal on a Mac, the only place a screen draws more pixels than the window's size by default as far as the engine knows; with Vulkan the window's size is used as the screen gives it.</li>
+  <li>Fullscreen with a size asks the display for that size, and the display may pick the nearest one it has. Fullscreen without a size uses the monitor's largest 16:9 mode, as <kbd>F11</kbd> does.</li>
+  <li>Without any of these options the game opens as it always did: a 1280 x 720 window, drawn at the screen's full resolution.</li>
 </ul>
 
 <h2>The splash screen</h2>

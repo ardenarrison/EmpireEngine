@@ -46,6 +46,7 @@ public sealed class MetalRenderer : ISceneRenderer
     private readonly nint _shadowSampler;
     private int _shadowSize = 2048;
     private Matrix4x4 _lightViewProjection;
+    private const int EmptyShadowSize = 16;   // the shadow map's size while shadows are off
     private bool _shadowsOn = true;
     private float _shadowStrength = 1f;
     private float _shadowDistance = 40f;
@@ -136,13 +137,16 @@ public sealed class MetalRenderer : ISceneRenderer
     public void SetShadows(bool enabled, float strength, float distance, int resolution = 2048)
     {
         resolution = Math.Clamp(resolution, 256, 8192);   // every Mac that runs Metal handles 8192 x 8192 textures, and more
-        if (resolution != _shadowSize)
-        {
-            _shadowSize = resolution;
-            CreateShadowMaps();
-        }
         _shadowStrength = Math.Clamp(strength, 0f, 1f);
         _shadowsOn = enabled && _shadowStrength > 0f;
+        // The map is cleared every frame whether or not anything is drawn into it, which at 2048 x 2048 writes 16 MB a frame
+        // that nothing reads. With shadows off it is kept tiny.
+        int size = _shadowsOn ? resolution : EmptyShadowSize;
+        if (size != _shadowSize)
+        {
+            _shadowSize = size;
+            CreateShadowMaps();
+        }
         _shadowDistance = float.IsFinite(distance) ? Math.Clamp(distance, SceneShading.MinShadowDistance, SceneShading.MaxShadowDistance) : 40f;
     }
 

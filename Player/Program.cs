@@ -50,6 +50,11 @@ if (scriptErrors.Length > 0)
     return 1;
 }
 
+// The window's size, fullscreen and frame rate limit, from the command line: -screen-width 1280 -screen-height 720 -screen-fullscreen 0
+var window = WindowOptions.Parse(args, out var windowProblems);
+if (windowProblems.Length > 0) Console.WriteLine(windowProblems);
+if (window.TargetFrameRate is { } frameRate) Time.targetFrameRate = frameRate;
+
 using var audio = new AudioOutput();
-new BrutalPlayer(assets, Path.Combine(gameData, ShaderPack.FileName), GraphicsApis.Parse(manifest.Graphics)).Run(scene, manifest.Name);
+new BrutalPlayer(assets, Path.Combine(gameData, ShaderPack.FileName), GraphicsApis.Parse(manifest.Graphics)).Run(scene, manifest.Name, window);
 return 0;

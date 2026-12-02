@@ -46,10 +46,14 @@ public interface IAppWindow
 public sealed unsafe class GlfwAppWindow : IAppWindow
 {
     private readonly GlfwWindow _window;
+    private readonly bool _exactPixels;
 
-    public GlfwAppWindow(GlfwWindow window)
+    // exactPixels draws one pixel for each unit of the window's size, even on a Retina screen, where the display then
+    // stretches the picture to fill the window. It is how a game asked for a size such as 1280 x 720 draws exactly that.
+    public GlfwAppWindow(GlfwWindow window, bool exactPixels = false)
     {
         _window = window;
+        _exactPixels = exactPixels;
         window.OnTrackpadZoom += (_, scale) => PinchZoom?.Invoke(scale);
     }
 
@@ -73,8 +77,8 @@ public sealed unsafe class GlfwAppWindow : IAppWindow
 
     public GlfwWindow Glfw => _window;
     public int2 Size => _window.Size;
-    public int2 FramebufferSize => _window.FramebufferSize;
-    public float ContentScale => _window.ContentScale.X;
+    public int2 FramebufferSize => _exactPixels ? _window.Size : _window.FramebufferSize;
+    public float ContentScale => _exactPixels ? 1f : _window.ContentScale.X;
     public bool ShouldClose { get => _window.ShouldClose; set => _window.ShouldClose = value; }
     public string Title { get => _window.Title; set => _window.Title = value; }
     public double2 CursorPos => _window.CursorPos;
