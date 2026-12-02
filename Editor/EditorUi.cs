@@ -46,10 +46,13 @@ public sealed class EditorUi : IUiInput
     public float2 DisplayFramebufferScale => ImGui.GetIO().DisplayFramebufferScale;
     public float MouseWheel => ImGui.GetIO().MouseWheel;
     public float MouseWheelH => ImGui.GetIO().MouseWheelH;
-    public bool KeyCtrl => ImGui.GetIO().KeyCtrl;
-    public bool KeyShift => ImGui.GetIO().KeyShift;
-    public bool KeyAlt => ImGui.GetIO().KeyAlt;
-    public bool KeySuper => ImGui.GetIO().KeySuper;
+    // A modifier counts as down only when macOS agrees (see MacModifiers), so one whose release was swallowed can't stay stuck.
+    private MacModifiers.State _keys = MacModifiers.State.Unknown;
+
+    public bool KeyCtrl => ImGui.GetIO().KeyCtrl && _keys.ControlOrCommand;
+    public bool KeyShift => ImGui.GetIO().KeyShift && _keys.Shift;
+    public bool KeyAlt => ImGui.GetIO().KeyAlt && _keys.Option;
+    public bool KeySuper => ImGui.GetIO().KeySuper && _keys.ControlOrCommand;
 
     public IReadOnlyList<uint> InputQueueCharacters
     {
@@ -77,6 +80,7 @@ public sealed class EditorUi : IUiInput
     {
         _platform.NewFrame();
         ImGui.NewFrame();
+        _keys = MacModifiers.Read();
     }
 
     public void Render(UiPass pass)

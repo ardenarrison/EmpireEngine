@@ -381,6 +381,7 @@ public sealed class BrutalRenderer : ISceneRenderer
     private VkDescriptorPool _descriptorPool;
     private VkPipeline _shadowPipeline;
     private Matrix4x4 _lightViewProjection;
+    private const int EmptyShadowSize = 16;   // the shadow map's size while shadows are off
     private bool _shadowsOn = true;
     private float _shadowStrength = 1f;
     private float _shadowDistance = 40f;
@@ -1023,9 +1024,12 @@ public sealed class BrutalRenderer : ISceneRenderer
     {
         _maxImageSize ??= (int)_ctx.Physical.GetProperties().Limits.MaxImageDimension2D;
         resolution = Math.Clamp(resolution, 256, Math.Min(8192, _maxImageSize.Value));
-        if (resolution != _shadowSize) ResizeShadowMaps(resolution);
         _shadowStrength = Math.Clamp(strength, 0f, 1f);
         _shadowsOn = enabled && _shadowStrength > 0f;
+        // The map is cleared every frame whether or not anything is drawn into it, which at 2048 x 2048 writes 16 MB a frame
+        // that nothing reads. With shadows off it is kept tiny.
+        int size = _shadowsOn ? resolution : EmptyShadowSize;
+        if (size != _shadowSize) ResizeShadowMaps(size);
         _shadowDistance = float.IsFinite(distance) ? Math.Clamp(distance, SceneShading.MinShadowDistance, SceneShading.MaxShadowDistance) : 40f;
     }
 

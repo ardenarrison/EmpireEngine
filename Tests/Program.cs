@@ -1705,7 +1705,7 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
     Check(VcTyping.Filter("a\n\t!@b\u00e9".Select(c => (uint)c).ToList()) == "ab", "and leaves out everything else, as it does from a keyboard");
 
     // Built-in shapes
-    foreach (string shape in new[] { Primitives.Cube, Primitives.Sphere, Primitives.Capsule, Primitives.Cone })
+    foreach (string shape in new[] { Primitives.Cube, Primitives.Sphere, Primitives.Capsule, Primitives.Cone, Primitives.Plane })
     {
         var shapeMesh = Primitives.Get(shape).Meshes.Single();
         int vertices = shapeMesh.Positions.Length / 3;
@@ -1722,6 +1722,9 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
     }
     var cubeModel = Primitives.Get(Primitives.Cube);
     var capsuleModel = Primitives.Get(Primitives.Capsule);
+    var planeModel = Primitives.Get(Primitives.Plane);
+    Check(planeModel.BoundsMin == new Vector3(-0.5f, 0f, -0.5f) && planeModel.BoundsMax == new Vector3(0.5f, 0f, 0.5f) && Primitives.All.Contains(Primitives.Plane),
+          "the plane is a flat square one unit across in X and Z, and is listed with the other shapes");
     Check(cubeModel.BoundsMin == new Vector3(-0.5f) && cubeModel.BoundsMax == new Vector3(0.5f), "the cube is one unit across, centered on its object");
     Check(MathF.Abs(capsuleModel.BoundsMax.Y - 1f) < 1e-4f && MathF.Abs(capsuleModel.BoundsMax.X - 0.5f) < 1e-3f, "the capsule is two tall and one across");
     Check(Primitives.Get(Primitives.Empire).Meshes.Count > 0 && Primitives.Get(Primitives.Empire).Name == "Empire", "the Empire shape loads from the crown inside the engine");
@@ -1924,6 +1927,52 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
     Check(rewritten.Settings.ShadowResolution == 512 && rewritten.Settings.Shadows && rewritten.Physics.Gravity == new Vector3(0f, -20f, 0f) &&
           rewritten.All.Single().Name == "Box" && rewritten.All.Single().Components.OfType<BoxCollider>().Any(),
           "writing a scene file's settings keeps its objects");
+}
+
+// ---- Modifier keys, as macOS says they are -----------------------------------------------------------------
+
+{
+    // A text box counts Command as "select all and replace", so one the editor wrongly thinks is held stops typing and makes
+    // Delete clear everything. Where macOS can't be asked, every modifier counts as down, which leaves the window's own events in charge.
+    var keys = Editor.MacModifiers.Read();
+    Check(OperatingSystem.IsMacOS() || keys == Editor.MacModifiers.State.Unknown, "off a Mac, modifier keys are left to the window's own events");
+    Check(Editor.MacModifiers.State.Unknown.ControlOrCommand && !new Editor.MacModifiers.State(true, false, true, false).ControlOrCommand &&
+          new Editor.MacModifiers.State(false, true, false, false).ControlOrCommand && new Editor.MacModifiers.State(false, false, false, true).ControlOrCommand,
+          "Control and Command count alike for shortcuts");
+}
+
+// ---- The game window's command line ---------------------------------------------------------------------------
+
+{
+    WindowOptions Read(string line, out string problems) => WindowOptions.Parse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries), out problems);
+
+    var typical = Read("-screen-width 1280 -screen-height 720 -screen-fullscreen 0", out var typicalProblems);
+    Check(typical == new WindowOptions(1280, 720, false) && typicalProblems == "", "-screen-width, -screen-height and -screen-fullscreen are read");
+    Check(Read("", out _) == new WindowOptions() && new WindowOptions().Size == (1280, 720) && !new WindowOptions().HasSize,
+          "with no arguments the window is 1280 x 720 and nothing is forced");
+    Check(Read("-screen-fullscreen 1", out _) is { Fullscreen: true, HasSize: false } && Read("-screen-fullscreen true", out _).Fullscreen == true &&
+          Read("-screen-fullscreen false", out _).Fullscreen == false, "fullscreen takes 1, 0, true or false");
+    Check(Read("-screen-width 1920", out _).Size == (1920, 1080) && Read("-screen-height 900", out _).Size == (1600, 900), "one side alone gets the other at 16:9");
+    Check(Read("--screen-width=1600 -screen-height=900", out _) == new WindowOptions(1600, 900), "a double dash and an equals sign work too");
+    var mixed = Read("--other 5 -SCREEN-WIDTH 800 file.txt -screen-height 450", out var mixedProblems);
+    Check(mixed == new WindowOptions(800, 450) && mixedProblems == "", "other arguments are left alone, and the names don't care about case");
+    var bad = Read("-screen-width wide -screen-height 99999 -screen-fullscreen maybe -screen-width", out var badProblems);
+    Check(bad == new WindowOptions() && badProblems.Split('\n').Length == 4, "values that can't be used are ignored and described");
+    Check(Read("-target-framerate 60", out _) == new WindowOptions(TargetFrameRate: 60) && Read("-target-framerate=0", out _).TargetFrameRate == 0 &&
+          Read("-target-framerate fast -target-framerate 5000", out var rateProblems).TargetFrameRate is null && rateProblems.Split('\n').Length == 2,
+          "-target-framerate is read, and a value that can't be used is ignored and described");
+    {
+        // 30 frames held to 100 a second take about 0.3 seconds; with no limit they take no time.
+        var limiter = new Engine.Brutal.Gfx.FrameLimiter();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (int f = 0; f < 31; f++) limiter.Wait(100);
+        double held = watch.Elapsed.TotalSeconds;
+        var free = new Engine.Brutal.Gfx.FrameLimiter();
+        watch.Restart();
+        for (int f = 0; f < 31; f++) free.Wait(0);
+        Check(held is > 0.27 and < 0.45 && watch.Elapsed.TotalSeconds < 0.05, $"the frame limiter holds a game to its rate and 0 means no limit ({held:F2} s for 30 frames at 100 a second)");
+    }
+    Check(Read("-screen-width -screen-height 720", out var missing).Height == 720 && missing.Contains("-screen-width needs a value"), "a missing value doesn't swallow the next option");
 }
 
 // ---- Components written in scripts, packages, and the Water package ----------------------------------------
@@ -2209,6 +2258,18 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
     var still = Climb("0");
     Check(surging[0] > 0.8f && surging[1] < 0.2f, $"waves run up onto the land and drain back ({surging[0]:P0} wet at most, {surging[1]:P0} at least)");
     Check(still[0] < surging[0] * 0.5f, $"with RunUp at 0 they stay at the shore ({still[0]:P0})");
+
+    // The built-in Plane works as water, and as a floor.
+    {
+        var builtScene = new Scene();
+        var builtSea = new SceneObject { Name = "Built-in sea", Scale = new(10, 1, 10) };
+        builtSea.Components.Add(new MeshRenderer { Model = Primitives.Plane });
+        builtSea.Components.Add(new ScriptComponent { ScriptName = "Water" });
+        builtScene.Add(builtSea);
+        ScriptRuntime.Load(builtScene, new[] { waterAssembly });
+        Run(builtScene, 3);
+        Check(builtSea.Components.OfType<MeshRenderer>().Single().Pose?.Vertices?[0] is { Length: 256 * 256 * 12 }, "the built-in Plane becomes water");
+    }
 
     // A wall in the water sends ripples back, and shields what is behind it.
     float Behind(bool walled)

@@ -9,6 +9,11 @@ public static class Time
     public static float time;               // scaled seconds since play started
     public static float fps;                // frames per second, smoothed so it reads steadily; 0 before the first frame
 
+    // The most frames per second a built game draws, or 0 for as fast as the display allows. Set it from a script, or on the
+    // command line with -target-framerate. A game that waits for the display's refresh (vsync) already draws no faster than
+    // that, so this is for holding a 120 Hz display to 60, or saving power. The editor's play mode ignores it.
+    public static int targetFrameRate;
+
     private const float FpsSmoothing = 0.1f;   // share of each new frame in the average
     private static float _averageFrame;
 

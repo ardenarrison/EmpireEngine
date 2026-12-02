@@ -12,10 +12,11 @@ public static class Primitives
     public const string Sphere = Prefix + "Sphere";
     public const string Capsule = Prefix + "Capsule";
     public const string Cone = Prefix + "Cone";
+    public const string Plane = Prefix + "Plane";
     public const string Empire = Prefix + "Empire";
 
     // In the order the editor lists them.
-    public static readonly IReadOnlyList<string> All = [Cube, Sphere, Capsule, Cone, Empire];
+    public static readonly IReadOnlyList<string> All = [Cube, Sphere, Capsule, Cone, Plane, Empire];
 
     private const int Segments = 32;      // around a round shape
     private const int SphereRings = 24;   // from pole to pole
@@ -44,6 +45,7 @@ public static class Primitives
         Sphere => Revolve("Sphere", SphereProfile()),
         Capsule => Revolve("Capsule", CapsuleProfile()),
         Cone => Revolve("Cone", ConeProfile()),
+        Plane => BuildPlane(),
         Empire => LoadEmpire(),
         _ => throw new InvalidDataException($"There is no built-in model named {Label(model)}."),
     };
@@ -98,6 +100,16 @@ public static class Primitives
             indices.AddRange([first, first + 1, first + 2, first, first + 2, first + 3]);
         }
         return Model("Cube", positions, normals, uvs, indices);
+    }
+
+    // A flat square one unit across, lying in the X-Z plane and facing up (+Y). It has no thickness and only its top is drawn, so
+    // it is seen from above; it is what the Water package turns into a sea, and a floor or a sheet for anything flat.
+    private static GlbModel BuildPlane()
+    {
+        List<Vector3> positions = [new(-0.5f, 0f, -0.5f), new(0.5f, 0f, -0.5f), new(0.5f, 0f, 0.5f), new(-0.5f, 0f, 0.5f)];
+        List<Vector3> normals = [Vector3.UnitY, Vector3.UnitY, Vector3.UnitY, Vector3.UnitY];
+        List<Vector2> uvs = [new(0f, 0f), new(1f, 0f), new(1f, 1f), new(0f, 1f)];
+        return Model("Plane", positions, normals, uvs, [0, 2, 1, 0, 3, 2]);
     }
 
     // One point of a shape's outline, turned around Y to make it: how far out and how high, and which way the surface faces there.

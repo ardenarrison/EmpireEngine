@@ -26,7 +26,7 @@
 <p><strong>Uninstalling</strong> deletes the DLL. Objects that use the package's components keep their settings and work again if you install it later. If an installed package is missing from the editor (say, a project opened with an older editor), the project keeps using the DLL it already has.</p>
 
 <h2>The Water package</h2>
-<p>Adds a <strong>Water</strong> component. Put it on an object whose Mesh is a flat plane (any plane model, such as one you exported from Blender) and, while the game plays, the plane becomes a moving, see-through sea with foam and sky reflections. Planes only, for now. Wave sizes are in world units, so scaling the object makes more water, not bigger waves.</p>
+<p>Adds a <strong>Water</strong> component. Put it on an object whose Mesh is a flat plane (the built-in Plane from the Shapes menu, or any plane model, such as one you exported from Blender) and, while the game plays, the plane becomes a moving, see-through sea with foam and sky reflections. Planes only, for now. Wave sizes are in world units, so scaling the object makes more water, not bigger waves.</p>
 
 <h3>The sea</h3>
 <p>The waves come from a wind-driven ocean spectrum: thousands of waves, most of their energy near one wave length and spread around the wind, added together with fast Fourier transforms. Set <em>Wave Height</em> and <em>Wave Length</em> yourself, or set <em>Wind Speed</em> and let the wind decide both: 3 is a light breeze, 8 a fresh one, 15 a rough sea whose longest waves are far apart, which needs a large plane to show.</p>
