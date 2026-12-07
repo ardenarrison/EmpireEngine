@@ -2061,6 +2061,15 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
           "a script with a class that extends Component compiles" + (componentErrors.Length > 0 ? ": " + componentErrors : ""));
     var componentAssembly = Assembly.LoadFrom(componentDll);
 
+    // On Windows the editor's folder also holds native .dll files, which must not reach the compiler.
+    string nativeDll = Path.Combine(dir, "native-library.dll");
+    var nativeImage = new System.Reflection.Metadata.BlobBuilder();
+    new NativeDllBuilder().Serialize(nativeImage);
+    File.WriteAllBytes(nativeDll, nativeImage.ToArray());
+    Check(Engine.Scripting.Build.ScriptBuilder.Compile(componentScripts, componentDll + ".native.dll",
+              Engine.Scripting.Build.ScriptBuilder.DefaultReferences(engine).Append(nativeDll), out string nativeErrors),
+          "scripts compile with a native Windows DLL beside the engine" + (nativeErrors.Length > 0 ? ": " + nativeErrors : ""));
+
     var bobScene = new Scene();
     var bob = new SceneObject { Name = "Bob" };
     bob.Components.Add(new ScriptComponent { ScriptName = "Bobber", Fields = { ["Height"] = "2", ["TintColor"] = "[0, 1, 0.5]" } });
@@ -5079,6 +5088,23 @@ public class FieldsScript : Behaviour
 }
 
 class TransformProbe : Engine.Core.Scripting.Behaviour { }
+
+// Writes the smallest Windows DLL that has no .NET metadata, which is what a native library looks like to the compiler.
+sealed class NativeDllBuilder() : System.Reflection.PortableExecutable.PEBuilder(
+    System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(), null)
+{
+    protected override System.Collections.Immutable.ImmutableArray<Section> CreateSections() =>
+        [new Section(".text", System.Reflection.PortableExecutable.SectionCharacteristics.ContainsCode)];
+
+    protected override System.Reflection.Metadata.BlobBuilder SerializeSection(string name, System.Reflection.PortableExecutable.SectionLocation location)
+    {
+        var code = new System.Reflection.Metadata.BlobBuilder();
+        code.WriteInt32(0);
+        return code;
+    }
+
+    protected override System.Reflection.PortableExecutable.PEDirectoriesBuilder GetDirectories() => new();
+}
 
 public class TriggerProbe : Behaviour
 {
