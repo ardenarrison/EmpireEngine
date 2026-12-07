@@ -60,8 +60,88 @@ public static class UiRenderer
             }
         }
 
+        if (live && OnScreenKeyboard.Field is { } field)
+        {
+            canvas.Layer = Canvas2D.PopupLayer;
+            canvas.Clip = null;
+            DrawKeyboard(canvas, field, area);
+        }
+
         canvas.Layer = layer;
         canvas.Clip = clip;
+    }
+
+    private static readonly float4 Backdrop = new(0.02f, 0.02f, 0.04f, 0.62f);
+    private static readonly float4 KeyboardColor = new(0.10f, 0.11f, 0.13f, 0.98f);
+    private static readonly float4 KeyColor = new(0.21f, 0.22f, 0.26f, 1f);
+    private static readonly float4 SpecialKeyColor = new(0.15f, 0.16f, 0.19f, 1f);
+    private static readonly float4 PickColor = new(0.16f, 0.78f, 0.98f, 1f);   // the Switch's cyan
+
+    // The on-screen keyboard: the game dimmed behind it, what has been typed in a box, the keys, and which button does what.
+    private static void DrawKeyboard(Canvas2D c, UiElement field, float4 area)
+    {
+        c.Rect(area.X, area.Y, area.Z, area.W, Backdrop);
+
+        int rows = OnScreenKeyboard.Layout.Count;
+        float gap = MathF.Max(4f, area.Z * 0.004f);
+        float keyW = MathF.Min((area.Z * 0.9f - gap * (OnScreenKeyboard.Columns - 1)) / OnScreenKeyboard.Columns, c.FontSize * 4.2f);
+        float keyH = MathF.Max(c.FontSize * 2.1f, keyW * 0.62f);
+        float gridW = keyW * OnScreenKeyboard.Columns + gap * (OnScreenKeyboard.Columns - 1);
+        float boxH = c.FontSize * 2.6f;
+        float hintH = c.FontSize * 2f;
+        float panelH = boxH + keyH * rows + gap * (rows - 1) + hintH + gap * 6f;
+        float panelY = area.Y + area.W - panelH;
+        c.Rect(area.X, panelY, area.Z, panelH, KeyboardColor);
+        c.Rect(area.X, panelY, area.Z, 2f, PickColor with { W = 0.5f });
+
+        float x0 = area.X + (area.Z - gridW) / 2f;
+        float y = panelY + gap * 2f;
+
+        // What has been typed, or the field's hint while empty, with the caret.
+        var box = new Box(x0, y, gridW, boxH);
+        c.Rect(box.X, box.Y, box.W, box.H, FieldColor);
+        c.Outline(box.X, box.Y, box.W, box.H, 2f, PickColor);
+        float top = TextTop(c, box);
+        c.Clip = box;
+        if (field.Text.Length == 0)
+            c.Text(field.Label.TrimStart('>', ' '), box.X + Pad * 2f, top, HintColor);
+        string shown = field.Text;
+        while (shown.Length > 0 && c.MeasureText(shown) > box.W - Pad * 4f) shown = shown[1..];
+        if (shown.Length > 0) c.Text(shown, box.X + Pad * 2f, top, TextColor);
+        if (GameUi.CaretVisible)
+            c.Rect(box.X + Pad * 2f + c.MeasureText(shown) + 1f, top + 1f, 2f, c.FontSize, TextColor);
+        c.Clip = null;
+        y += boxH + gap * 2f;
+
+        bool shift = OnScreenKeyboard.Shift;
+        for (int r = 0; r < rows; r++)
+        {
+            var row = OnScreenKeyboard.Layout[r];
+            for (int i = 0; i < row.Count; i++)
+            {
+                var key = row[i];
+                var k = new Box(x0 + key.Column * (keyW + gap), y, keyW * key.Span + gap * (key.Span - 1), keyH);
+                bool picked = r == OnScreenKeyboard.Row && i == OnScreenKeyboard.Index;
+                bool special = key.Kind != OnScreenKeyboard.KeyKind.Character;
+                var fill = key.Kind == OnScreenKeyboard.KeyKind.Done ? AccentColor
+                         : key.Kind == OnScreenKeyboard.KeyKind.Shift && shift ? PressColor
+                         : special ? SpecialKeyColor : KeyColor;
+                c.Rect(k.X, k.Y, k.W, k.H, fill);
+                if (picked)
+                {
+                    c.Rect(k.X, k.Y, k.W, k.H, PickColor with { W = 0.28f });
+                    c.Outline(k.X - 3f, k.Y - 3f, k.W + 6f, k.H + 6f, 3f, PickColor);
+                }
+                else c.Outline(k.X, k.Y, k.W, k.H, 1f, BorderColor);
+                Label(c, key.Caption(shift), k, TextColor, center: true);
+            }
+            y += keyH + gap;
+        }
+
+        // Which button does what.
+        string hints = "A  Type      B  Delete      Y  Space      L  Shift      +  OK";
+        float hw = c.MeasureText(hints);
+        c.Text(hints, area.X + (area.Z - hw) / 2f, y + (hintH - c.FontSize) / 2f, HintColor);
     }
 
     private static void DrawElement(Canvas2D c, UiElement ui, Box box, bool live)
@@ -84,8 +164,9 @@ public static class UiRenderer
             case UiKind.TextField:
             {
                 bool focused = live && GameUi.Focused == ui;
+                bool picked = live && GameUi.Highlighted == ui;   // picked with the controller
                 c.Rect(box.X, box.Y, box.W, box.H, Dim(hover && !focused ? HoverColor : FieldColor));
-                c.Outline(box.X, box.Y, box.W, box.H, focused ? 2f : 1f, focused ? FocusColor : Dim(BorderColor));
+                c.Outline(box.X, box.Y, box.W, box.H, focused || picked ? 2f : 1f, focused || picked ? FocusColor : Dim(BorderColor));
                 if (ui.Text.Length == 0 && !focused)
                 {
                     Label(c, ui.Label, box, Dim(HintColor), center: false);   // the label is a hint while empty

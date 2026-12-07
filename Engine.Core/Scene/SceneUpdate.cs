@@ -15,7 +15,7 @@ public static class SceneUpdate
         ScriptRuntime.Run(scene);
 
         foreach (var obj in scene.All)
-            foreach (var spin in obj.Components.OfType<Spin>())
+            foreach (var spin in obj.Components.Each<Spin>())
                 obj.Rotation = Quaternion.Normalize(
                     Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin.Speed * Time.deltaTime) * obj.Rotation);
 

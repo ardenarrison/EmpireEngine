@@ -13,10 +13,22 @@ public static class ModelLoader
     public static IReadOnlyList<string> AnimationNames(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".glb" or ".gltf" ? GlbLoader.ReadAnimationNames(path) : Array.Empty<string>();
 
-    public static GlbModel Load(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    // A damaged or half-written file raises InvalidDataException, so callers only need to handle the file errors they already do.
+    public static GlbModel Load(string path)
     {
-        ".fbx" => FbxLoader.Load(path),
-        ".obj" => ObjLoader.Load(path),
-        _ => GlbLoader.Load(path),
-    };
+        try
+        {
+            return Path.GetExtension(path).ToLowerInvariant() switch
+            {
+                ".fbx" => FbxLoader.Load(path),
+                ".obj" => ObjLoader.Load(path),
+                _ => GlbLoader.Load(path),
+            };
+        }
+        catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentException or KeyNotFoundException
+            or InvalidOperationException or FormatException or OverflowException)
+        {
+            throw new InvalidDataException($"{Path.GetFileName(path)} could not be read: {ex.Message}", ex);
+        }
+    }
 }

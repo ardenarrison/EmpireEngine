@@ -50,6 +50,7 @@ public static class Input
     // Set by the engine. Reports whether a key is physically down right now.
     public static Func<Keys, bool> Provider { get; set; } = _ => false;
 
+    private static readonly Keys[] AllKeys = Enum.GetValues<Keys>();
     private static HashSet<Keys> _current = new();
     private static HashSet<Keys> _previous = new();
 
@@ -252,9 +253,9 @@ public static class Input
     // Samples the keyboard once per frame. The engine calls this before scripts run.
     internal static void Advance()
     {
-        _previous = _current;
-        _current = new HashSet<Keys>();
-        foreach (var key in Enum.GetValues<Keys>())
+        (_previous, _current) = (_current, _previous);   // the two sets swap places, so no new one is made every frame
+        _current.Clear();
+        foreach (var key in AllKeys)
             if (Provider(key))
                 _current.Add(key);
 

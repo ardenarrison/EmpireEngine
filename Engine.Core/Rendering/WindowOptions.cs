@@ -7,12 +7,14 @@ namespace Engine.Core.Rendering;
 //     ./StarFighter -screen-width 1280 -screen-height 720 -screen-fullscreen 0
 //
 // -target-framerate N (also here, since it is how the game is run) holds the game to at most N frames per second.
+// -show-fps 1 shows the frame rate in the window's top right corner (as a console's performance overlay does).
 //
 // -screen-width and -screen-height are the size in pixels the game renders at; one alone gets the other at 16:9, the shape of
 // the game view. -screen-fullscreen is 1 or 0 (true and false work too); fullscreen at a size asks the display for that size.
 // Anything left out keeps the game's usual behavior. A double dash (--screen-width) and an equals sign (-screen-width=1280)
 // work as well.
-public sealed record WindowOptions(int? Width = null, int? Height = null, bool? Fullscreen = null, int? TargetFrameRate = null)
+public sealed record WindowOptions(int? Width = null, int? Height = null, bool? Fullscreen = null, int? TargetFrameRate = null,
+                                    bool? ShowFps = null)
 {
     public const int DefaultWidth = 1280, DefaultHeight = 720;
     public const int MinSize = 160, MaxSize = 16384, MaxFrameRate = 1000;
@@ -36,7 +38,7 @@ public sealed record WindowOptions(int? Width = null, int? Height = null, bool? 
     public static WindowOptions Parse(IReadOnlyList<string> args, out string problems)
     {
         int? width = null, height = null, frameRate = null;
-        bool? fullscreen = null;
+        bool? fullscreen = null, showFps = null;
         var found = new List<string>();
 
         for (int i = 0; i < args.Count; i++)
@@ -54,7 +56,8 @@ public sealed record WindowOptions(int? Width = null, int? Height = null, bool? 
             if (!flag.Equals("screen-width", StringComparison.OrdinalIgnoreCase) &&
                 !flag.Equals("screen-height", StringComparison.OrdinalIgnoreCase) &&
                 !flag.Equals("screen-fullscreen", StringComparison.OrdinalIgnoreCase) &&
-                !flag.Equals("target-framerate", StringComparison.OrdinalIgnoreCase))
+                !flag.Equals("target-framerate", StringComparison.OrdinalIgnoreCase) &&
+                !flag.Equals("show-fps", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             string name = "-" + flag.ToLowerInvariant();
@@ -68,11 +71,13 @@ public sealed record WindowOptions(int? Width = null, int? Height = null, bool? 
                 value = args[++i];
             }
 
-            if (flag.Equals("screen-fullscreen", StringComparison.OrdinalIgnoreCase))
+            if (flag.Equals("screen-fullscreen", StringComparison.OrdinalIgnoreCase) || flag.Equals("show-fps", StringComparison.OrdinalIgnoreCase))
             {
-                if (value is "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase)) fullscreen = true;
-                else if (value is "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase)) fullscreen = false;
-                else found.Add($"{name} {value}: use 1 or 0.");
+                bool? on = value is "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase) ? true
+                         : value is "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase) ? false : null;
+                if (on is null) found.Add($"{name} {value}: use 1 or 0.");
+                else if (flag.Equals("show-fps", StringComparison.OrdinalIgnoreCase)) showFps = on;
+                else fullscreen = on;
                 continue;
             }
 
@@ -93,6 +98,6 @@ public sealed record WindowOptions(int? Width = null, int? Height = null, bool? 
         }
 
         problems = string.Join('\n', found);
-        return new WindowOptions(width, height, fullscreen, frameRate);
+        return new WindowOptions(width, height, fullscreen, frameRate, showFps);
     }
 }

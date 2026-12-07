@@ -480,22 +480,23 @@ public static class Particles
     public static void Update(Scene scene, float dt)
     {
         foreach (var obj in scene.All)
-            foreach (var system in obj.Components.OfType<ParticleSystem>())
+            foreach (var system in obj.Components.Each<ParticleSystem>())
                 system.Simulate(obj, dt, scene.Physics.Gravity);
     }
 
     // Clears every system so play mode starts fresh and PlayOnAwake applies again.
     public static void Reset(Scene scene)
     {
-        foreach (var system in scene.All.SelectMany(o => o.Components.OfType<ParticleSystem>()))
-            system.ResetRuntime();
+        foreach (var obj in scene.All)
+            foreach (var system in obj.Components.Each<ParticleSystem>())
+                system.ResetRuntime();
     }
 
     public static void Draw(Scene scene, IRenderer renderer, Vector3 eye)
     {
         var instances = new List<ParticleInstance>();
         foreach (var obj in scene.All)
-            foreach (var system in obj.Components.OfType<ParticleSystem>())
+            foreach (var system in obj.Components.Each<ParticleSystem>())
             {
                 instances.Clear();
                 system.Collect(obj, eye, instances);

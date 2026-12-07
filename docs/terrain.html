@@ -63,6 +63,17 @@
 <h2>Paint layers</h2>
 <p>A layer is a named color, such as "Road" or "Snow", that you paint onto specific spots. A terrain can have up to <strong>8</strong> layers. Pick one in the list to paint with it; rename it, change its color (paint already on the ground follows), or remove it (what was painted goes back to the base color). <em>Fill With Selected</em> paints the whole terrain; <em>Clear Paint</em> removes all paint.</p>
 
+<h2>Placing trees</h2>
+<p>The <strong>Trees</strong> section in the Inspector scatters models across the terrain. Choose a model with the model button, then press <strong>Place Trees</strong>. While it's on, hold the left mouse button over the terrain to plant; hold <kbd>Shift</kbd> as well to erase. A ring shows the brush. Press the button again to stop.</p>
+<ul>
+  <li><strong>Tree Radius</strong>: how wide an area each stroke covers.</li>
+  <li><strong>Spacing</strong>: the least distance between two trees.</li>
+  <li><strong>Min Scale</strong> / <strong>Max Scale</strong>: each tree gets a random size in this range, and a random turn.</li>
+  <li><strong>Tree Collision</strong>: gives each tree a box around its trunk only, so things drive through the leaves and branches but hit the trunk. The trunk is the part of the model that touches the ground (for a model in one piece, its lowest third). Switching the checkbox applies to every tree already placed too.</li>
+</ul>
+<p>Trees are <strong>GPU-instanced</strong>: all the trees of one model are drawn together, one draw call per mesh of the model however many trees there are, and they are kept inside the terrain (saved with it) rather than as objects. That keeps thousands of trees cheap to draw, to simulate and to save, which matters on small computers like a Raspberry Pi. The cost is that a tree is not an object: you can't select or move one, a script can't find it with a tag, and raycasts pass through trunks. Each stroke is one undo step.</p>
+<p>A scene that has trees from before, placed as separate objects under a <code>Trees</code> object, shows a <strong>Convert Tree Objects To Instances</strong> button under Tree Collision. It turns them into instances (keeping each one's place, turn and size, and collision if they had it) and removes the objects. Instances are drawn with the model's own materials; a tree whose model has see-through parts (blended, not cut-out) draws those parts one tree at a time, so prefer cut-out leaves.</p>
+
 <h2>Generating hills</h2>
 <p>The Generate section fills the terrain with hills made from layered noise. The same settings always give the same hills.</p>
 <div class="table-wrap"><table>

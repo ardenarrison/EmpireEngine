@@ -197,6 +197,12 @@ public sealed class ModelingView(string contentRoot, AssetCache assets)
     // Stops a G, R or S move and puts everything back. Returns false if none was going.
     public bool CancelTool()
     {
+        if (_prompting)   // Escape on the "save your changes?" prompt is its Cancel button
+        {
+            _prompting = false;
+            _afterPrompt = null;
+            return true;
+        }
         if (_tool == Tool.None) return false;
         _tool = Tool.None;
         _edit?.CancelChange();

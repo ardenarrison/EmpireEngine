@@ -179,7 +179,7 @@ public sealed class Animator : Component
     // The mesh this animator moves: its own object's, else the first one in the objects below.
     private static MeshRenderer? FindTarget(SceneObject host)
     {
-        if (host.Components.OfType<MeshRenderer>().FirstOrDefault() is { } own) return own;
+        if (host.Components.First<MeshRenderer>() is { } own) return own;
         foreach (var child in host.Children)
             if (FindTarget(child) is { } found) return found;
         return null;
@@ -274,7 +274,7 @@ public static class Animators
     public static void Update(Scene scene, float dt)
     {
         foreach (var obj in scene.All)
-            foreach (var animator in obj.Components.OfType<Animator>())
+            foreach (var animator in obj.Components.Each<Animator>())
                 animator.Update(obj, dt);
     }
 
@@ -282,7 +282,7 @@ public static class Animators
     public static void UpdatePreview(Scene scene, float dt)
     {
         foreach (var obj in scene.All)
-            foreach (var animator in obj.Components.OfType<Animator>())
+            foreach (var animator in obj.Components.Each<Animator>())
                 if (animator.Previewing)
                     animator.Update(obj, dt);
     }
@@ -291,7 +291,7 @@ public static class Animators
     public static void Reset(Scene scene)
     {
         foreach (var obj in scene.All)
-            foreach (var animator in obj.Components.OfType<Animator>())
+            foreach (var animator in obj.Components.Each<Animator>())
                 animator.StopPreview();
     }
 }

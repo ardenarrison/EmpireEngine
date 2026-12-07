@@ -46,12 +46,20 @@ public static class SceneLighting
     // The sun: the scene's first directional light. It is drawn separately from the others and is the one that casts
     // shadows, so it is left out of Collect's list.
     public static DirectionalLight? FindSun(Scene.Scene scene) =>
-        scene.All.SelectMany(o => o.Components.OfType<DirectionalLight>()).FirstOrDefault();
+        FirstOf<DirectionalLight>(scene);
+
+    private static T? FirstOf<T>(Scene.Scene scene) where T : class
+    {
+        var all = scene.Objects;
+        for (int i = 0; i < all.Count; i++)
+            if (all[i].Components.First<T>() is { } found) return found;
+        return null;
+    }
 
     public static (EnvironmentData Environment, List<LightData> Lights) Collect(Scene.Scene scene, Vector3 eye)
     {
         var sun = FindSun(scene);
-        var environment = scene.All.SelectMany(o => o.Components.OfType<SceneEnvironment>()).FirstOrDefault() is { } e
+        var environment = FirstOf<SceneEnvironment>(scene) is { } e
             ? EnvironmentData.From(e)
             : EnvironmentData.Default;
 

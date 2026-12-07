@@ -119,7 +119,7 @@ public abstract class Behaviour
     public bool CompareTag(string tag) => Object.CompareTag(tag);
 
     // The first component of type T on this object, e.g. GetComponent<Rigidbody>(). Null when there is none.
-    public T? GetComponent<T>() where T : Component => Object.Components.OfType<T>().FirstOrDefault();
+    public T? GetComponent<T>() where T : Component => Object.Components.First<T>();
 
     // This object's Rigidbody, as in this.rigidbody.AddForce(0, 10, 0). Stops the script with a clear message when
     // the object has none; use GetComponent<Rigidbody>() to check first.

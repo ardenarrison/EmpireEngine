@@ -28,7 +28,7 @@ public sealed class SpriteDrawer(Func<string, ImageData> loadImage)
     public void Sync(ISceneRenderer renderer, Scene scene)
     {
         foreach (var obj in scene.All)
-            foreach (var sprite in obj.Components.OfType<SpriteRenderer>())
+            foreach (var sprite in obj.Components.Each<SpriteRenderer>())
             {
                 string key = Key(sprite);
                 if (_reload.Remove(key))
@@ -45,7 +45,7 @@ public sealed class SpriteDrawer(Func<string, ImageData> loadImage)
     public void Draw(ISceneRenderer renderer, Scene scene)
     {
         foreach (var obj in scene.All)
-            foreach (var sprite in obj.Components.OfType<SpriteRenderer>())
+            foreach (var sprite in obj.Components.Each<SpriteRenderer>())
                 if (_uploaded.Contains(Key(sprite)))
                     renderer.DrawModel(Key(sprite), obj.WorldMatrix, sprite.Tint, null);
     }

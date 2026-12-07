@@ -67,7 +67,7 @@ public sealed class CodeDocument
 
     public void Save()
     {
-        File.WriteAllText(Path, string.Join(Newline, Lines));
+        Engine.Core.Serialization.SafeFile.WriteAllText(Path, string.Join(Newline, Lines));
         _savedText = Text;
     }
 

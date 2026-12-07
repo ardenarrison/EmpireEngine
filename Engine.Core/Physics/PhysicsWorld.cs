@@ -50,6 +50,7 @@ public sealed partial class PhysicsWorld
     // One fixed step: forces, collisions, then movement.
     public void Step(Scene.Scene scene, float h)
     {
+        PlaceMovedBodies(scene);
         var bodies = BuildBodies(scene);
 
         foreach (var b in bodies)
@@ -60,9 +61,20 @@ public sealed partial class PhysicsWorld
         var overlapping = new HashSet<(Guid, Guid)>();
         var scratch = new List<Contact>();
         var byPair = new Dictionary<(Guid, Guid), List<Contact>>();
+        // Two bodies with no Rigidbody never meet, so a body without one is only paired with the ones that have one. That keeps
+        // a level of thousands of plain colliders from costing thousands of times thousands of checks. Pairs come in the same order as before.
+        var withRigidbody = new List<int>();
         for (int i = 0; i < bodies.Count; i++)
-            for (int j = i + 1; j < bodies.Count; j++)
+            if (bodies[i].Rigidbody is not null) withRigidbody.Add(i);
+        int rigidUpTo = 0;   // how many of withRigidbody are at or before i
+        for (int i = 0; i < bodies.Count; i++)
+        {
+            bool iHasRigidbody = bodies[i].Rigidbody is not null;
+            if (iHasRigidbody) rigidUpTo++;
+            int partners = iHasRigidbody ? bodies.Count - i - 1 : withRigidbody.Count - rigidUpTo;
+            for (int k = 0; k < partners; k++)
             {
+                int j = iHasRigidbody ? i + 1 + k : withRigidbody[rigidUpTo + k];
                 var a = bodies[i];
                 var b = bodies[j];
                 // Two bodies that can't move never push each other, but a trigger still notices a kinematic rigidbody.
@@ -78,6 +90,9 @@ public sealed partial class PhysicsWorld
                 foreach (var sa in a.Shapes)
                     foreach (var sb in b.Shapes)
                     {
+                        if (sa.CullByDistance != sb.CullByDistance && !sa.IsMesh && !sb.IsMesh &&
+                            Vector3.DistanceSquared(sa.Center, sb.Center) > (sa.BoundingRadius + sb.BoundingRadius) * (sa.BoundingRadius + sb.BoundingRadius))
+                            continue;
                         if (sa.IsTrigger || sb.IsTrigger)
                         {
                             // A trigger only needs to know that the shapes overlap; its contacts push nothing.
@@ -102,6 +117,7 @@ public sealed partial class PhysicsWorld
                             c.WarmFrom(old);
                 }
             }
+        }
         _previous = byPair;
 
         foreach (var c in contacts)
@@ -119,18 +135,60 @@ public sealed partial class PhysicsWorld
 
     // ---- bodies ----------------------------------------------------------------------
 
+    // MovePosition / MoveRotation on a non-kinematic body place it before the step; kinematic bodies glide there in Body instead.
+    private static void PlaceMovedBodies(Scene.Scene scene)
+    {
+        foreach (var obj in scene.All)
+        {
+            var rb = obj.Components.First<Rigidbody>();
+            if (rb is null || rb.IsKinematic) continue;
+            if (rb.PendingMovePosition is null && rb.PendingMoveRotation is null) continue;
+
+            Decompose(obj.WorldMatrix, out _, out var rotation, out var position);
+            var targetPosition = rb.PendingMovePosition ?? position;
+            var targetRotation = rb.PendingMoveRotation ?? rotation;
+            rb.PendingMovePosition = null;
+            rb.PendingMoveRotation = null;
+            if (IsFinite(targetPosition))
+                WritePose(obj, targetPosition, targetRotation);
+        }
+    }
+
+    // Sets the object's world position and rotation, keeping its scale. Children follow through the hierarchy.
+    private static void WritePose(SceneObject obj, Vector3 position, Quaternion rotation)
+    {
+        if (obj.Parent is null)
+        {
+            obj.Position = position;
+            obj.Rotation = rotation;
+            return;
+        }
+
+        Decompose(obj.WorldMatrix, out var worldScale, out _, out _);
+        var world = Matrix4x4.CreateScale(worldScale) * Matrix4x4.CreateFromQuaternion(rotation) *
+                    Matrix4x4.CreateTranslation(position);
+        if (!Matrix4x4.Invert(obj.Parent.WorldMatrix, out var toParent)) return;
+        if (Matrix4x4.Decompose(world * toParent, out _, out var local, out var localPosition))
+        {
+            obj.Position = localPosition;
+            obj.Rotation = Quaternion.Normalize(local);
+        }
+    }
+
     private static List<Body> BuildBodies(Scene.Scene scene)
     {
         var byOwner = new Dictionary<SceneObject, Body>();
+        var colliders = new List<Collider>();   // one list reused for every object
         foreach (var obj in scene.All)
         {
-            var colliders = obj.Components.OfType<Collider>().ToList();
-            var rb = obj.Components.OfType<Rigidbody>().FirstOrDefault();
+            colliders.Clear();
+            foreach (var found in obj.Components.Each<Collider>()) colliders.Add(found);
+            var rb = obj.Components.First<Rigidbody>();
             if (colliders.Count == 0 && rb is null) continue;
 
             var owner = rb is not null ? obj : OwnerAbove(obj) ?? obj;
             if (!byOwner.TryGetValue(owner, out var body))
-                byOwner[owner] = body = new Body(owner, owner.Components.OfType<Rigidbody>().FirstOrDefault());
+                byOwner[owner] = body = new Body(owner, owner.Components.First<Rigidbody>());
             bool dynamicOwner = body.Rigidbody is { IsKinematic: false };
 
             var world = obj.WorldMatrix;
@@ -141,6 +199,8 @@ public sealed partial class PhysicsWorld
                     // The ground never moves, even when something on the same object makes the body dynamic.
                     if (terrain.Collide && Shape.FromTerrain(terrain, world) is { } groundShape)
                         body.Shapes.Add(groundShape);
+                    if (terrain.Collide && terrain.TreeCollision && terrain.TreeCount > 0)
+                        body.Shapes.AddRange(TreeTrunkShapes(terrain, world));
                     continue;
                 }
                 if (collider is PolygonCollider2D polygon)
@@ -175,7 +235,7 @@ public sealed partial class PhysicsWorld
     private static SceneObject? OwnerAbove(SceneObject obj)
     {
         for (var p = obj.Parent; p is not null; p = p.Parent)
-            if (p.Components.OfType<Rigidbody>().Any())
+            if (p.Components.Has<Rigidbody>())
                 return p;
         return null;
     }
@@ -193,6 +253,8 @@ public sealed partial class PhysicsWorld
         public Vector3 InvInertia;   // diagonal, in the body's local frame
         public Vector3 BoundsCenter;
         public float BoundsRadius;
+        private Vector3? _moveTo;
+        private Quaternion? _turnTo;
 
         public Body(SceneObject obj, Rigidbody? rb)
         {
@@ -202,10 +264,11 @@ public sealed partial class PhysicsWorld
         }
 
         public bool IsDynamic => InvMass > 0f;
-        public bool HasTrigger => Shapes.Any(s => s.IsTrigger);
+        public bool HasTrigger { get; private set; }
 
         public void Finish()
         {
+            HasTrigger = Shapes.Any(s => s.IsTrigger);
             var rb = Rigidbody;
             if (rb is { IsKinematic: false } && rb.Mass > 0f && float.IsFinite(rb.Mass))
             {
@@ -268,6 +331,7 @@ public sealed partial class PhysicsWorld
             var rb = Rigidbody;
             if (rb is null || !IsDynamic)
             {
+                if (rb is { IsKinematic: true }) PlanMove(rb, h);
                 rb?.ClearPending();   // kinematic and massless bodies are not pushed
                 return;
             }
@@ -281,8 +345,39 @@ public sealed partial class PhysicsWorld
             rb.ClearPending();
         }
 
+        // A kinematic body's requested move becomes the velocity that reaches it this step, so contacts carry what it touches.
+        private void PlanMove(Rigidbody rb, float h)
+        {
+            _moveTo = null;
+            _turnTo = null;
+            if (rb.PendingMovePosition is { } p && IsFinite(p))
+            {
+                _moveTo = p;
+                Velocity = (p - Position) / h;
+            }
+            if (rb.PendingMoveRotation is { } q)
+            {
+                var delta = Quaternion.Normalize(q * Quaternion.Conjugate(Rotation));
+                if (delta.W < 0f) delta = new Quaternion(-delta.X, -delta.Y, -delta.Z, -delta.W);
+                float sin = MathF.Sqrt(delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z);
+                _turnTo = q;
+                if (sin > 1e-6f)
+                    AngularVelocity = new Vector3(delta.X, delta.Y, delta.Z) / sin * (2f * MathF.Atan2(sin, delta.W) / h);
+            }
+        }
+
         public void IntegratePosition(float h)
         {
+            if (Rigidbody is { IsKinematic: true } && !IsDynamic)
+            {
+                if (_moveTo is null && _turnTo is null) return;
+                Position = _moveTo ?? Position;
+                Rotation = _turnTo ?? Rotation;
+                _moveTo = null;
+                _turnTo = null;
+                WriteBack();
+                return;
+            }
             if (!IsDynamic || Rigidbody is not { } rb) return;
 
             if (!IsFinite(Velocity) || !IsFinite(AngularVelocity))
@@ -309,26 +404,8 @@ public sealed partial class PhysicsWorld
             WriteBack();
         }
 
-        // Moves the scene object to the simulated pose, keeping its scale. Children follow through the hierarchy.
-        private void WriteBack()
-        {
-            if (Object.Parent is null)
-            {
-                Object.Position = Position;
-                Object.Rotation = Rotation;
-                return;
-            }
-
-            Decompose(Object.WorldMatrix, out var worldScale, out _, out _);
-            var world = Matrix4x4.CreateScale(worldScale) * Matrix4x4.CreateFromQuaternion(Rotation) *
-                        Matrix4x4.CreateTranslation(Position);
-            if (!Matrix4x4.Invert(Object.Parent.WorldMatrix, out var toParent)) return;
-            if (Matrix4x4.Decompose(world * toParent, out _, out var rotation, out var position))
-            {
-                Object.Position = position;
-                Object.Rotation = Quaternion.Normalize(rotation);
-            }
-        }
+        // Moves the scene object to the simulated pose.
+        private void WriteBack() => WritePose(Object, Position, Rotation);
     }
 
     // ---- shapes ----------------------------------------------------------------------

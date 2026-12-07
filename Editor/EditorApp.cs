@@ -75,7 +75,7 @@ public sealed class EditorApp
     private bool _uiMode;   // Edit mode with the UI overlay: elements are outlined and selectable
     private readonly HashSet<string> _uploaded = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _snapshotPath = Path.Combine(Path.GetTempPath(), "empire-play-snapshot.empirescene");
-    private Scene _scene;
+    private Scene _scene = null!;
     private EditorMode _mode = EditorMode.Edit;
     private Guid? _selectedId;          // the primary selection: the Inspector and gizmo act on it
     private SceneObject? _selected;
@@ -141,6 +141,19 @@ public sealed class EditorApp
     private float _genRoughness = 0.5f;
     private float _genAmount = 0.8f;
     private int _paintLayer;   // the layer the Paint brush paints with
+
+    // Tree placing: while the selected terrain's Place Trees button is on, left-dragging in the scene plants trees under the brush
+    // and Shift-dragging pulls them up. Trees are ordinary objects under one "Trees" object, so only they are ever erased.
+    private bool _planting;
+    private Guid? _plantTarget;   // the terrain being planted; picking another object ends planting
+    private string _treeModel = "";
+    private bool _pickingTreeModel;   // the model browser is open to choose _treeModel
+    private float _treeRadius = 5f;
+    private float _treeSpacing = 2f;   // the least distance between two trees
+    private float _treeScaleMin = 0.8f;
+    private float _treeScaleMax = 1.2f;
+    private float _treeTimer;
+    private const string TreeGroupName = "Trees";
     private readonly Gui _gui = new();   // the editor's panels, menus and gizmos, drawn with Canvas2D
 
     private static readonly string[] AntiAliasingNames = { "None", "MSAA", "FXAA", "SMAA" };   // in the order of AntiAliasingMode
@@ -169,7 +182,7 @@ public sealed class EditorApp
             OrbitAround = at => _camera.OrbitAround = at,
         };
         _sprites = new SpriteDrawer(_assets.GetImage);
-        _terrains = new TerrainDrawer(_assets.GetImage);
+        _terrains = new TerrainDrawer(_assets.GetImage, _assets.GetModel);
         Engine.Core.Physics.PhysicsWorld.ModelLoader = _assets.GetModel;   // mesh colliders read models through the cache
         Animator.ModelLoader = _assets.GetModel;                           // and so do animations
         AudioEngine.ClipLoader = _assets.GetAudio;                         // so do sounds
@@ -311,7 +324,6 @@ public sealed class EditorApp
 
         var clock = Stopwatch.StartNew();
         double lastTime = 0;
-        bool prevPlay = false;
         KeyboardInput.Bind(window);
         GamepadInput.Bind();
         // Scripts see the mouse in the scene view, measured from its corner, and the wheel through ImGui (which owns
@@ -376,6 +388,7 @@ public sealed class EditorApp
             if (UiInput.Current.IsKeyPressed(ImGuiKey.Escape, false))
             {
                 if (_mode == EditorMode.Play) TogglePlay();
+                else if (_gui.CloseMenus()) { }
                 else if (_confirmingExit) CancelExit();
                 else if (_gui.IsTyping) { }   // the field being typed in uses Escape to stop typing
                 else if (CloseTopDialog()) { }
@@ -391,9 +404,6 @@ public sealed class EditorApp
             // editor, which never shows it.
             if (UiInput.Current.IsKeyPressed(ImGuiKey.GraveAccent, false) && UiInput.Current.KeyCtrl && !InVisualCode)
                 _terminal.Toggle();
-
-            bool playDown = window.GetKey(GlfwKey.P) == GlfwKeyAction.Press;
-            prevPlay = playDown;
 
             // Cmd+S on macOS, Ctrl+S elsewhere. Acts on the press, not while the key is held.
             bool saveDown = IsSaveShortcutHeld(window) && window.GetKey(GlfwKey.S) == GlfwKeyAction.Press;
@@ -443,7 +453,8 @@ public sealed class EditorApp
                 _modeling.HandleKeys(_gui, _selected, !uiWantsMouse);
             if (SceneTools)
                 DrawToolbar();
-            if (_settings.ShowFpsCounter)
+            bool fullViewOpen = _mode == EditorMode.Edit && !SceneTools;   // those draw it over the menu bar, below
+            if (_settings.ShowFpsCounter && !fullViewOpen)
                 DrawFpsCounter();
 
             // The asset panel runs along the bottom while editing, so the scene is fitted above it.
@@ -492,6 +503,8 @@ public sealed class EditorApp
                 if (_spriteMode)
                     _sprite.Draw(_gui, window, Gui.MenuBarHeight);
                 DrawMenuBar();
+                if (_settings.ShowFpsCounter)
+                    DrawFpsCounter();
                 DrawBuildWindow();
                 DrawExitPrompt();
             }
@@ -552,7 +565,8 @@ public sealed class EditorApp
             }
 
             bool sculptingNow = _mode == EditorMode.Edit && SceneTools && !_uiMode &&
-                                UpdateTerrainSculpt(window, uiCanvas, viewProj, SceneArea(ctx), uiWantsMouse, dt);
+                                (UpdateTerrainSculpt(window, uiCanvas, viewProj, SceneArea(ctx), uiWantsMouse, dt) ||
+                                 UpdateTerrainTrees(window, uiCanvas, viewProj, SceneArea(ctx), uiWantsMouse, dt));
             if (_mode != EditorMode.Edit || !SceneTools || _uiMode) _polygonEditor.End();
             _polygonEditor.Update(window, uiCanvas, _selected, viewProj, SceneArea(ctx), uiWantsMouse);
             if (_mode == EditorMode.Edit && _modeling.Editing)
@@ -611,7 +625,7 @@ public sealed class EditorApp
                 renderer.DrawModel(ModelingView.PreviewKey, modelTarget.WorldMatrix, modelRenderer.Tint, _modeling.Pose);
             else if (!FullView)
             foreach (var obj in _scene.All)
-                foreach (var mr in obj.Components.OfType<MeshRenderer>())
+                foreach (var mr in obj.Components.Each<MeshRenderer>())
                 {
                     if (mr.Mesh is { } scriptMesh)
                         renderer.DrawModel(_scriptMeshes.KeyFor(renderer, scriptMesh), obj.WorldMatrix, mr.Tint, mr.Pose);
@@ -669,7 +683,9 @@ public sealed class EditorApp
 
         if (_browser.Draw(_gui) is { } picked)
         {
-            if (_audioTarget is { } audioTarget)
+            if (_pickingTreeModel)
+                _treeModel = picked;
+            else if (_audioTarget is { } audioTarget)
             {
                 if (_scene.Find(audioTarget.Id)?.Components.ElementAtOrDefault(audioTarget.Index) is AudioSource source)
                     source.Clip = picked;
@@ -681,11 +697,11 @@ public sealed class EditorApp
             }
             else if (_panoramaTarget is { } envId)
             {
-                if (_scene.Find(envId)?.Components.OfType<SceneEnvironment>().FirstOrDefault() is { } env)
+                if (_scene.Find(envId)?.Components.First<SceneEnvironment>() is { } env)
                     env.Panorama = picked;
             }
             else if (_browserTarget is { } targetId &&
-                     _scene.Find(targetId)?.Components.OfType<MeshRenderer>().FirstOrDefault() is { } mr)
+                     _scene.Find(targetId)?.Components.First<MeshRenderer>() is { } mr)
             {
                 mr.Model = picked;
                 EnsureUploaded(renderer, picked);
@@ -694,7 +710,9 @@ public sealed class EditorApp
             _meshColliderTarget = null;
             _panoramaTarget = null;
             _audioTarget = null;
+            _pickingTreeModel = false;
         }
+        if (!_browser.IsOpen) _pickingTreeModel = false;
 
         DrawBuildWindow();
         DrawScriptPicker();
@@ -713,12 +731,10 @@ public sealed class EditorApp
 
         if (editing)
         {
-            if (_selected is not null)
-            {
-                if (g.Button("Add Child")) AddChild();
-                g.SameLine();
-                if (g.Button("Delete")) DeleteSelected();
-            }
+            // Always drawn, so selecting a row doesn't push the list down from under the mouse.
+            if (g.Button("Add Child", enabled: _selected is not null)) AddChild();
+            g.SameLine();
+            if (g.Button("Delete", enabled: _selected is not null)) DeleteSelected();
         }
 
         g.Separator();
@@ -746,10 +762,13 @@ public sealed class EditorApp
             }
         }
 
+        // Room below the last row, so a full list still has somewhere to right-click for the Add menu.
+        g.Spacing(Gui.RowHeight * 2f);
+
         FinishHierarchyDrag(editing);
 
         // A right click on a row gets that row's menu above, not this one for the panel.
-        if (editing && !rightClickedRow && g.BeginContextMenu("hierarchy"))
+        if (editing && !rightClickedRow && g.BeginContextMenu("hierarchy", width: 260f))
         {
             g.TextDisabled("Objects");
             if (g.MenuItem("Add Object")) AddObject();
@@ -884,7 +903,10 @@ public sealed class EditorApp
 
         g.Separator();
         if (editing && g.Button("Add Component", width: -1f))
+        {
             _addingComponent = !_addingComponent;
+            if (_addingComponent) g.ScrollToLastItem();   // the list opens below the button, often past the bottom
+        }
         if (editing && _addingComponent)
             DrawAddComponentList(obj);
 
@@ -1177,6 +1199,7 @@ public sealed class EditorApp
         {
             _sculpting = !active;
             _sculptTarget = obj.Id;
+            _planting = false;
         }
         if (active)
             g.TextWrapped("Hold the left mouse button over the terrain to paint with the brush. Hold the right button and WASD to fly the camera.", Gui.DimColor);
@@ -1191,6 +1214,9 @@ public sealed class EditorApp
         Float("Strength", _brushStrength, v => _brushStrength = MathF.Max(0.05f, v), true, 0.05f);
         if (_brush == TerrainBrush.Flatten)
             Float("Flatten To", _flattenLevel, v => _flattenLevel = Math.Clamp(v, 0f, terrain.Height), true, 0.1f);
+
+        g.Separator();
+        DrawTerrainTrees(obj);
 
         g.Separator();
         g.TextDisabled("Generate");
@@ -1340,19 +1366,13 @@ public sealed class EditorApp
         }
     }
 
-    // The brush: aims at the terrain under the mouse, shows its size as a ring, and paints while the left button is held.
-    // Returns true while sculpting is in charge of the mouse, so the transform gizmo stays out of the way.
-    private bool UpdateTerrainSculpt(IAppWindow window, Canvas2D draw, Matrix4x4 viewProj, float4 area, bool uiWantsMouse, float dt)
+    // The point of the terrain under the mouse, in the terrain's own space. Null when the mouse is outside the scene view or misses it.
+    private Vector3? TerrainPointUnderMouse(IAppWindow window, Matrix4x4 viewProj, float4 area, SceneObject obj, Terrain terrain)
     {
-        if (_sculpting && _selected?.Id != _sculptTarget) _sculpting = false;
-        if (!_sculpting || _selected is null || _selected.Components.OfType<Terrain>().FirstOrDefault() is not { } terrain)
-            return false;
-        if (uiWantsMouse) return true;
-
         var cursor = window.CursorPos;
         var mouse = new float2((float)cursor.X, (float)cursor.Y);
-        if (mouse.X < area.X || mouse.Y < area.Y || mouse.X > area.X + area.Z || mouse.Y > area.Y + area.W) return true;
-        if (!Matrix4x4.Invert(viewProj, out var inverse) || !Matrix4x4.Invert(_selected.WorldMatrix, out var toLocal)) return true;
+        if (mouse.X < area.X || mouse.Y < area.Y || mouse.X > area.X + area.Z || mouse.Y > area.Y + area.W) return null;
+        if (!Matrix4x4.Invert(viewProj, out var inverse) || !Matrix4x4.Invert(obj.WorldMatrix, out var toLocal)) return null;
 
         float ndcX = (mouse.X - area.X) / area.Z * 2f - 1f;
         float ndcY = (mouse.Y - area.Y) / area.W * 2f - 1f;
@@ -1363,10 +1383,36 @@ public sealed class EditorApp
         var localStart = Vector3.Transform(rayStart, toLocal);
         var localDir = Vector3.TransformNormal(rayEnd - rayStart, toLocal);
         float reach = (terrain.Width + terrain.Length + terrain.Height) * 4f;
-        if (localDir.LengthSquared() < 1e-12f || !terrain.Raycast(localStart, localDir, reach, out float t)) return true;
+        if (localDir.LengthSquared() < 1e-12f || !terrain.Raycast(localStart, localDir, reach, out float t)) return null;
+        return localStart + Vector3.Normalize(localDir) * t;
+    }
 
-        var hit = localStart + Vector3.Normalize(localDir) * t;
-        var world = _selected.WorldMatrix;
+    // A ring of the given radius lying on the terrain around hit.
+    private void DrawTerrainRing(Canvas2D draw, Matrix4x4 viewProj, float4 area, SceneObject obj, Terrain terrain, Vector3 hit, float radius, float4 color)
+    {
+        const int segments = 48;
+        var world = obj.WorldMatrix;
+        Vector3 Ring(int i)
+        {
+            float a = i * MathF.Tau / segments;
+            float x = hit.X + MathF.Cos(a) * radius, z = hit.Z + MathF.Sin(a) * radius;
+            return Vector3.Transform(new Vector3(x, terrain.HeightAt(x, z) + 0.05f, z), world);
+        }
+        var identity = Matrix4x4.Identity;
+        for (int i = 0; i < segments; i++)
+            DrawWorldLine(draw, identity, viewProj, area, Ring(i), Ring(i + 1), color, 2f);
+    }
+
+    // The brush: aims at the terrain under the mouse, shows its size as a ring, and paints while the left button is held.
+    // Returns true while sculpting is in charge of the mouse, so the transform gizmo stays out of the way.
+    private bool UpdateTerrainSculpt(IAppWindow window, Canvas2D draw, Matrix4x4 viewProj, float4 area, bool uiWantsMouse, float dt)
+    {
+        if (_sculpting && _selected?.Id != _sculptTarget) _sculpting = false;
+        if (!_sculpting || _selected is null || _selected.Components.First<Terrain>() is not { } terrain)
+            return false;
+        if (uiWantsMouse) return true;
+        if (TerrainPointUnderMouse(window, viewProj, area, _selected, terrain) is not { } hit) return true;
+
         var ringColor = new float4(1f, 0.85f, 0.2f, 1f);
         if (_brush == TerrainBrush.Paint && _paintLayer >= 0 && _paintLayer < terrain.Layers.Count)
         {
@@ -1375,16 +1421,7 @@ public sealed class EditorApp
         }
         else if (_brush == TerrainBrush.Erase)
             ringColor = new float4(1f, 0.4f, 0.4f, 1f);
-        const int segments = 48;
-        Vector3 Ring(int i)
-        {
-            float a = i * MathF.Tau / segments;
-            float x = hit.X + MathF.Cos(a) * _brushRadius, z = hit.Z + MathF.Sin(a) * _brushRadius;
-            return Vector3.Transform(new Vector3(x, terrain.HeightAt(x, z) + 0.05f, z), world);
-        }
-        var identity = Matrix4x4.Identity;
-        for (int i = 0; i < segments; i++)
-            DrawWorldLine(draw, identity, viewProj, area, Ring(i), Ring(i + 1), ringColor, 2f);
+        DrawTerrainRing(draw, viewProj, area, _selected, terrain, hit, _brushRadius, ringColor);
 
         if (window.GetMouseButton(GlfwMouseButton.Left) == GlfwButtonAction.Press)
         {
@@ -1402,6 +1439,208 @@ public sealed class EditorApp
         return true;
     }
 
+    // The tree model, the Place Trees button and how the trees are scattered.
+    private void DrawTerrainTrees(SceneObject obj)
+    {
+        var g = _gui;
+        g.TextDisabled("Trees");
+        string label = _treeModel.Length == 0 ? "Choose tree model" : SafeLabel.Of(Primitives.Label(_treeModel), 60);
+        if (g.Button($"{label}##treemodel", width: -1f))
+        {
+            _pickingTreeModel = true;
+            _browserTarget = null;
+            _meshColliderTarget = null;
+            _panoramaTarget = null;
+            _audioTarget = null;
+            _browser.Open(_contentRoot, _treeModel);
+        }
+
+        bool active = _planting && ReferenceEquals(_selected, obj);
+        if (g.Button(active ? "Placing Trees: ON (click to stop)##plant" : "Place Trees##plant", highlighted: active))
+        {
+            _planting = !active;
+            _plantTarget = obj.Id;
+            _sculpting = false;
+        }
+        if (active && _treeModel.Length == 0)
+            g.TextWrapped("Choose a tree model first.", Gui.ErrorColor);
+        else if (active)
+            g.TextWrapped("Hold the left mouse button over the terrain to plant trees, or Shift and the left button to pull them up. Hold the right button and WASD to fly the camera.", Gui.DimColor);
+
+        Float("Tree Radius", _treeRadius, v => _treeRadius = MathF.Max(0f, v), true, 0.1f);
+        Float("Spacing", _treeSpacing, v => _treeSpacing = MathF.Max(0f, v), true, 0.1f);
+        Float("Min Scale", _treeScaleMin, v => { _treeScaleMin = MathF.Max(0.05f, v); _treeScaleMax = MathF.Max(_treeScaleMax, _treeScaleMin); }, true, 0.01f);
+        Float("Max Scale", _treeScaleMax, v => _treeScaleMax = MathF.Max(_treeScaleMin, v), true, 0.01f);
+        var terrain = obj.Components.OfType<Terrain>().First();
+        Bool("Tree Collision", terrain.TreeCollision, v => { terrain.TreeCollision = v; terrain.TouchTrees(); }, true);
+        g.TextDisabled("Radius scatters trees around the cursor; Spacing keeps them apart. Collision puts a box around the trunk (not the leaves) of every tree, new and already placed.");
+        g.TextDisabled($"{terrain.TreeCount} trees placed. They are drawn with GPU instancing and kept in the terrain, not as objects.");
+
+        int objects = TreeGroup(create: false)?.Children.Count(c => c.CompareTag(TreeTag)) ?? 0;
+        if (objects > 0 && g.Button($"Convert {objects} Tree Objects To Instances##treeconvert"))
+            ConvertTreeObjects(obj, terrain);
+        if (objects > 0)
+            g.TextDisabled("Trees placed as separate objects (under the Trees object) are slow in large numbers. Converting turns them into instances and removes the objects.");
+    }
+
+    private const string TreeTag = "Tree";
+
+    // The object older trees are children of: before trees were instanced, each was an object.
+    private SceneObject? TreeGroup(bool create)
+    {
+        var group = _scene.Roots.FirstOrDefault(o => o.Name == TreeGroupName);
+        if (group is null && create)
+        {
+            group = new SceneObject { Name = TreeGroupName };
+            _scene.Add(group);
+        }
+        return group;
+    }
+
+    // A box around just the trunk, in the model's own units. Meshes that touch the ground make the trunk when the model is built from
+    // separate parts (trunk, branches, leaves); a model in one piece uses its lowest part, up to a third of its height.
+    private BoxCollider? TrunkCollider(string modelPath)
+    {
+        GlbModel model;
+        try { model = _assets.GetModel(modelPath); }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Could not read {modelPath} to fit the trunk collider: {ex.Message}");
+            return null;
+        }
+
+        var parts = new List<(Vector3 Min, Vector3 Max)>();
+        var all = (Min: new Vector3(float.MaxValue), Max: new Vector3(float.MinValue));
+        foreach (var mesh in model.Meshes)
+        {
+            var p = mesh.Positions;
+            if (p.Length < 3) continue;
+            var min = new Vector3(float.MaxValue);
+            var max = new Vector3(float.MinValue);
+            for (int i = 0; i + 2 < p.Length; i += 3)
+            {
+                var v = Vector3.Transform(new Vector3(p[i], p[i + 1], p[i + 2]), mesh.RestTransform);
+                min = Vector3.Min(min, v);
+                max = Vector3.Max(max, v);
+            }
+            parts.Add((min, max));
+            all = (Vector3.Min(all.Min, min), Vector3.Max(all.Max, max));
+        }
+        if (parts.Count == 0) return null;
+
+        float height = all.Max.Y - all.Min.Y;
+        float wide = MathF.Max(all.Max.X - all.Min.X, all.Max.Z - all.Min.Z);
+        var grounded = parts.Where(m => m.Min.Y <= all.Min.Y + height * 0.05f).ToList();
+
+        Vector3 lo, hi;
+        bool trunkOnly = grounded.Count > 0 && grounded.Count < parts.Count;
+        if (trunkOnly)
+        {
+            lo = grounded.Aggregate(new Vector3(float.MaxValue), (a, m) => Vector3.Min(a, m.Min));
+            hi = grounded.Aggregate(new Vector3(float.MinValue), (a, m) => Vector3.Max(a, m.Max));
+            trunkOnly = MathF.Max(hi.X - lo.X, hi.Z - lo.Z) <= wide * 0.5f;
+        }
+        else { lo = default; hi = default; }
+
+        if (!trunkOnly)
+        {
+            float top = all.Min.Y + height / 3f;
+            lo = new Vector3(float.MaxValue);
+            hi = new Vector3(float.MinValue);
+            foreach (var mesh in model.Meshes)
+            {
+                var p = mesh.Positions;
+                for (int i = 0; i + 2 < p.Length; i += 3)
+                {
+                    var v = Vector3.Transform(new Vector3(p[i], p[i + 1], p[i + 2]), mesh.RestTransform);
+                    if (v.Y > top) continue;
+                    lo = Vector3.Min(lo, v);
+                    hi = Vector3.Max(hi, v);
+                }
+            }
+            if (lo.X > hi.X) return null;
+            hi.Y = top;
+        }
+
+        var size = Vector3.Max(hi - lo, new Vector3(0.05f));
+        return new BoxCollider { Center = (lo + hi) * 0.5f, Size = size };
+    }
+
+    // The tree batch for a model, made (with its trunk box) the first time that model is planted.
+    private TreeBatch TreeBatchFor(Terrain terrain, string model)
+    {
+        foreach (var existing in terrain.TreeBatches)
+            if (existing.Model == model) return existing;
+        var trunk = TrunkCollider(model);
+        return terrain.GetTreeBatch(model, trunk?.Center ?? Vector3.Zero, trunk?.Size ?? Vector3.Zero);
+    }
+
+    // Turns every tree under the Trees object into an instance on this terrain and deletes the objects.
+    private void ConvertTreeObjects(SceneObject terrainObject, Terrain terrain)
+    {
+        if (TreeGroup(create: false) is not { } group) return;
+        if (!Matrix4x4.Invert(terrainObject.WorldMatrix, out var toTerrain)) return;
+        int converted = 0;
+        foreach (var tree in group.Children.Where(c => c.CompareTag(TreeTag)).ToList())
+        {
+            if (tree.Components.First<MeshRenderer>() is not { Model.Length: > 0 } mesh) continue;
+            if (!Matrix4x4.Decompose(tree.WorldMatrix * toTerrain, out var scale, out var rotation, out var position)) continue;
+            var forward = Vector3.Transform(Vector3.UnitZ, rotation);
+            float yaw = MathF.Atan2(forward.X, forward.Z);
+            if (tree.Components.Has<Collider>()) terrain.TreeCollision = true;
+            terrain.AddTree(TreeBatchFor(terrain, mesh.Model), new TreeInstance(position, yaw, (MathF.Abs(scale.X) + MathF.Abs(scale.Y) + MathF.Abs(scale.Z)) / 3f));
+            _scene.Remove(tree);
+            converted++;
+        }
+        if (group.Children.Count == 0) _scene.Remove(group);
+        Console.WriteLine($"Converted {converted} tree objects to instances.");
+    }
+
+    // Plants or pulls up trees under the mouse while the left button is held. Returns true while planting is in charge of the mouse,
+    // so the transform gizmo stays out of the way.
+    private bool UpdateTerrainTrees(IAppWindow window, Canvas2D draw, Matrix4x4 viewProj, float4 area, bool uiWantsMouse, float dt)
+    {
+        if (_planting && _selected?.Id != _plantTarget) _planting = false;
+        if (!_planting || _selected is null || _selected.Components.First<Terrain>() is not { } terrain)
+            return false;
+        if (uiWantsMouse) return true;
+        if (TerrainPointUnderMouse(window, viewProj, area, _selected, terrain) is not { } hit) return true;
+
+        bool erase = window.GetKey(GlfwKey.LeftShift) == GlfwKeyAction.Press || window.GetKey(GlfwKey.RightShift) == GlfwKeyAction.Press;
+        float radius = MathF.Max(_treeRadius, erase ? 1f : 0.25f);
+        DrawTerrainRing(draw, viewProj, area, _selected, terrain, hit, radius,
+            erase ? new float4(1f, 0.4f, 0.4f, 1f) : new float4(0.4f, 1f, 0.4f, 1f));
+
+        // Acts at once on the click, then about twenty times a second while held.
+        if (window.GetMouseButton(GlfwMouseButton.Left) != GlfwButtonAction.Press)
+        {
+            _treeTimer = 0f;
+            return true;
+        }
+        _treeTimer -= dt;
+        if (_treeTimer > 0f) return true;
+        _treeTimer = 0.05f;
+
+        if (erase)
+        {
+            terrain.RemoveTreesNear(hit.X, hit.Z, radius);
+            return true;
+        }
+
+        if (_treeModel.Length == 0) return true;
+        float angle = Random.Shared.NextSingle() * MathF.Tau;
+        float distance = _treeRadius * MathF.Sqrt(Random.Shared.NextSingle());
+        float x = hit.X + MathF.Cos(angle) * distance, z = hit.Z + MathF.Sin(angle) * distance;
+        if (MathF.Abs(x) > terrain.Width * 0.5f || MathF.Abs(z) > terrain.Length * 0.5f) return true;
+        if (terrain.AnyTreeWithin(x, z, _treeSpacing)) return true;
+
+        terrain.AddTree(TreeBatchFor(terrain, _treeModel), new TreeInstance(
+            new Vector3(x, terrain.HeightAt(x, z), z),
+            Random.Shared.NextSingle() * MathF.Tau,
+            float.Lerp(_treeScaleMin, _treeScaleMax, Random.Shared.NextSingle())));
+        return true;
+    }
+
     // ---- animation -------------------------------------------------------------------------
 
     // An Animator holds animations, each a clip from a model file with an id. Open the arrow on a model in the Assets
@@ -1409,8 +1648,8 @@ public sealed class EditorApp
     private void DrawAnimatorBody(SceneObject obj, Animator animator, bool editing)
     {
         var g = _gui;
-        bool hasMesh = obj.Components.OfType<MeshRenderer>().Any() ||
-                       obj.Children.Any(c => c.Components.OfType<MeshRenderer>().Any());
+        bool hasMesh = obj.Components.Has<MeshRenderer>() ||
+                       obj.Children.Any(c => c.Components.Has<MeshRenderer>());
         if (!hasMesh)
             g.TextWrapped("Add a Mesh to this object: the Animator moves that model.", Gui.ErrorColor);
 
@@ -1875,7 +2114,7 @@ public sealed class EditorApp
     {
         if (node is not JsonValue v) return 0;
         if (v.TryGetValue<double>(out var d)) return d;
-        if (v.TryGetValue<string>(out var s) && double.TryParse(s, out d)) return d;   // "Infinity", "NaN"
+        if (v.TryGetValue<string>(out var s) && double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d)) return d;   // "Infinity", "NaN"
         return 0;
     }
 
@@ -2088,7 +2327,7 @@ public sealed class EditorApp
     // The selected particle system's emitter shape, drawn in orange in the edit view.
     private void DrawParticleShapeGizmos(Canvas2D draw, Matrix4x4 viewProj, float4 viewport)
     {
-        if (_selected?.Components.OfType<ParticleSystem>().FirstOrDefault() is not { Shape.Enabled: true } ps) return;
+        if (_selected?.Components.First<ParticleSystem>() is not { Shape.Enabled: true } ps) return;
         float2 display = UiInput.Current.DisplaySize;
         var size = new float4(viewport.X * display.X, viewport.Y * display.Y, viewport.Z * display.X, viewport.W * display.Y);
         var world = Matrix4x4.CreateTranslation(ps.Shape.Position) * _selected.WorldMatrix;
@@ -2305,7 +2544,7 @@ public sealed class EditorApp
     private static bool MovesWithPhysics(SceneObject obj)
     {
         for (var o = obj; o is not null; o = o.Parent)
-            if (o.Components.OfType<Rigidbody>().FirstOrDefault() is { } rb)
+            if (o.Components.First<Rigidbody>() is { } rb)
                 return !rb.IsKinematic;
         return false;
     }
@@ -2313,7 +2552,7 @@ public sealed class EditorApp
     // The model a mesh collider uses: its own, or the object's Mesh component's.
     private static string? MeshColliderModel(SceneObject obj, MeshCollider mesh)
     {
-        string path = mesh.Model.Length > 0 ? mesh.Model : obj.Components.OfType<MeshRenderer>().FirstOrDefault()?.Model ?? "";
+        string path = mesh.Model.Length > 0 ? mesh.Model : obj.Components.First<MeshRenderer>()?.Model ?? "";
         return path.Length > 0 ? path : null;
     }
 
@@ -2338,12 +2577,12 @@ public sealed class EditorApp
     private void AddCollider(SceneObject obj, bool sphere, bool flat = false, bool polygon = false)
     {
         Vector3? min = null, max = null;
-        if (obj.Components.OfType<SpriteRenderer>().FirstOrDefault() is { } sprite && _sprites.Model(sprite) is { } spriteModel)
+        if (obj.Components.First<SpriteRenderer>() is { } sprite && _sprites.Model(sprite) is { } spriteModel)
         {
             min = spriteModel.BoundsMin;
             max = spriteModel.BoundsMax;
         }
-        if (obj.Components.OfType<MeshRenderer>().FirstOrDefault() is { Model.Length: > 0 } mr)
+        if (obj.Components.First<MeshRenderer>() is { Model.Length: > 0 } mr)
         {
             try
             {
@@ -2391,7 +2630,7 @@ public sealed class EditorApp
             float thickness = selected ? 1.75f : 1.1f;
             var world = obj.WorldMatrix;
 
-            foreach (var collider in obj.Components.OfType<Collider>())
+            foreach (var collider in obj.Components.Each<Collider>())
             {
                 if (collider is BoxCollider box)
                 {
@@ -2808,7 +3047,7 @@ public sealed class EditorApp
         }
 
         Add("Mesh", () => AddMeshComponent(obj));
-        if (!obj.Components.OfType<SpriteRenderer>().Any())
+        if (!obj.Components.Has<SpriteRenderer>())
             Add("Sprite Renderer", () => obj.Components.Add(new SpriteRenderer { Sprite = SpriteImages().FirstOrDefault() ?? "" }));
         Add("Script", () => _pickingScript = true);
         Add("Spin", () => obj.Components.Add(new Spin()));
@@ -2816,12 +3055,12 @@ public sealed class EditorApp
         Add("Directional Light", () => obj.Components.Add(new DirectionalLight()));
         Add("Point Light", () => obj.Components.Add(new PointLight()));
         Add("Spot Light", () => obj.Components.Add(new SpotLight()));
-        if (!obj.Components.OfType<SceneEnvironment>().Any())
+        if (!obj.Components.Has<SceneEnvironment>())
             Add("Environment", () => obj.Components.Add(new SceneEnvironment()));
         // A 2D project gets the 2D physics components; a 3D one the 3D ones.
         if (_is2D)
         {
-            if (!obj.Components.OfType<Rigidbody>().Any())
+            if (!obj.Components.Has<Rigidbody>())
                 Add("Rigidbody 2D", () => obj.Components.Add(new Rigidbody2D()));
             Add("Box Collider 2D", () => AddCollider(obj, sphere: false, flat: true));
             Add("Circle Collider 2D", () => AddCollider(obj, sphere: true, flat: true));
@@ -2829,19 +3068,19 @@ public sealed class EditorApp
         }
         else
         {
-            if (!obj.Components.OfType<Rigidbody>().Any())
+            if (!obj.Components.Has<Rigidbody>())
                 Add("Rigidbody", () => obj.Components.Add(new Rigidbody()));
             Add("Box Collider", () => AddCollider(obj, sphere: false));
             Add("Sphere Collider", () => AddCollider(obj, sphere: true));
             Add("Mesh Collider", () => obj.Components.Add(new MeshCollider()));
         }
         Add("Particle System", () => obj.Components.Add(new ParticleSystem()));
-        if (!obj.Components.OfType<Terrain>().Any())
+        if (!obj.Components.Has<Terrain>())
             Add("Terrain", () => obj.Components.Add(NewTerrain()));
-        if (!obj.Components.OfType<Animator>().Any())
+        if (!obj.Components.Has<Animator>())
             Add("Animator", () => obj.Components.Add(new Animator()));
         Add("Audio Source", () => obj.Components.Add(new AudioSource()));
-        if (!obj.Components.OfType<AudioListener>().Any())
+        if (!obj.Components.Has<AudioListener>())
             Add("Audio Listener", () => obj.Components.Add(new AudioListener()));
         foreach (var kind in Enum.GetValues<UiKind>())
             Add($"UI {kind}##add{kind}", () => obj.Components.Add(NewUiElement(kind)));
@@ -2858,7 +3097,7 @@ public sealed class EditorApp
     // A mesh component starts on the first model in Models/ when there is one. The Inspector can change it.
     private void AddMeshComponent(SceneObject obj)
     {
-        if (obj.Components.OfType<MeshRenderer>().Any()) return;
+        if (obj.Components.Has<MeshRenderer>()) return;
         obj.Components.Add(new MeshRenderer { Model = FirstModel() ?? "" });
     }
 
@@ -2940,7 +3179,7 @@ public sealed class EditorApp
 
         foreach (var obj in _scene.All)
         {
-            var cam = obj.Components.OfType<CameraComponent>().FirstOrDefault();
+            var cam = obj.Components.First<CameraComponent>();
             if (cam is null) continue;
 
             bool isPlay = play is { } p && p.Obj == obj;
@@ -3127,7 +3366,13 @@ public sealed class EditorApp
         bool panels = _mode == EditorMode.Edit && SceneTools;   // the Inspector is docked on the right while editing
         float right = panels ? g.Size.X - SideWidth - 6f : g.Size.X - 6f;
         float top = panels ? PanelTop : 6f;
-        float toolbarRight = (g.Size.X + ToolbarWidth) / 2f;
+        float toolbarRight = ToolbarX + ToolbarWidth;
+        // The code, block, sprite and model views fill the window below the menu bar, so the counter sits in the bar.
+        if (_mode == EditorMode.Edit && !SceneTools)
+        {
+            top = 1f;
+            toolbarRight = 0f;
+        }
 
         string text = _frameRate.Fps > 0 ? $"{_frameRate.Fps:0} FPS {_frameRate.FrameMilliseconds:0.0} ms" : "-- FPS";
         if (right - (g.C.MeasureText(text) + 2 * pad) < toolbarRight + 6f && _frameRate.Fps > 0)
@@ -3142,7 +3387,19 @@ public sealed class EditorApp
     }
 
     // The width of the bar with UI, Play, VC and Code (Stop while playing), centered along the top.
-    private float ToolbarWidth => _mode != EditorMode.Edit ? 260f : _is2D ? 5 * 92f + 4 * 6f + 16f : 6 * 92f + 5 * 6f + 16f;
+    private int ToolbarButtons => _is2D ? 5 : 6;
+
+    // The buttons narrow when the scene view is too small for them, so the toolbar never runs under the tool column.
+    private float ToolbarButtonWidth =>
+        Math.Clamp((_gui.Size.X - SideWidth * 2f - ToolColumnSpace - 6f - 16f - (ToolbarButtons - 1) * 6f) / ToolbarButtons, 48f, 92f);
+
+    private float ToolbarWidth => _mode != EditorMode.Edit ? 260f : ToolbarButtons * ToolbarButtonWidth + (ToolbarButtons - 1) * 6f + 16f;
+
+    // Centered over the window, but kept to the right of the tool column.
+    private float ToolbarX => _mode != EditorMode.Edit ? (_gui.Size.X - ToolbarWidth) / 2f
+        : MathF.Max((_gui.Size.X - ToolbarWidth) / 2f, SideWidth + ToolColumnSpace);
+
+    private const float ToolColumnSpace = 6f + 72f + 6f;
 
     private void DrawToolbar()
     {
@@ -3151,33 +3408,34 @@ public sealed class EditorApp
         float width = ToolbarWidth;
         float y = _mode == EditorMode.Edit ? PanelTop : 6f;   // below the menu bar while editing
 
-        g.BeginWindow("Toolbar", new Box((g.Size.X - width) / 2f, y, width, height), flags: WindowFlags.NoScroll);
+        float button = ToolbarButtonWidth;
+        g.BeginWindow("Toolbar", new Box(ToolbarX, y, width, height), flags: WindowFlags.NoScroll);
         if (_mode == EditorMode.Edit)
         {
-            if (g.Button(_uiMode ? "Done UI" : "UI", 92f, height - 16f, highlighted: _uiMode))
+            if (g.Button(_uiMode ? "Done UI" : "UI", button, height - 16f, highlighted: _uiMode))
                 _uiMode = !_uiMode;
             g.SameLine();
-            if (g.Button("Play", 92f, height - 16f, highlighted: true))
+            if (g.Button("Play", button, height - 16f, highlighted: true))
                 TogglePlay();
             g.SameLine();
-            if (g.Button("VC", 92f, height - 16f))
+            if (g.Button("VC", button, height - 16f))
             {
                 _vcMode = !_vcMode;
                 _codeMode = false;
             }
             g.SameLine();
-            if (g.Button("Code", 92f, height - 16f))
+            if (g.Button("Code", button, height - 16f))
             {
                 _codeMode = !_codeMode;
                 _vcMode = false;
             }
             g.SameLine();
-            if (g.Button("Sprite", 92f, height - 16f))
+            if (g.Button("Sprite", button, height - 16f))
                 ShowSpriteEditor();
             if (!_is2D)
             {
                 g.SameLine();
-                if (g.Button("Model", 92f, height - 16f))
+                if (g.Button("Model", button, height - 16f))
                 {
                     _modelMode = true;
                     _uiMode = false;
@@ -3273,7 +3531,7 @@ public sealed class EditorApp
     private string CompileScripts()
     {
         string visualErrors = VisualCode.Compile.VisualScriptSync.Sync(Path.Combine(_contentRoot, "Scripts"));
-        bool hasScripts = _scene.All.Any(o => o.Components.OfType<ScriptComponent>().Any());
+        bool hasScripts = _scene.All.Any(o => o.Components.Has<ScriptComponent>());
         if (!hasScripts)
             return ScriptRuntime.Load(_scene, (Assembly?)null);
         if (visualErrors.Length > 0)
@@ -3921,9 +4179,9 @@ public sealed class EditorApp
     // Adds a UI element as its own object, so it appears in the hierarchy like any other object.
     private void AddUi(UiKind kind)
     {
-        int n = _scene.All.Count(o => o.Components.OfType<UiElement>().Any()) + 1;
+        int n = _scene.All.Count(o => o.Components.Has<UiElement>()) + 1;
         var ui = NewUiElement(kind);
-        ui.Y = 0.1f + 0.09f * ((n - 1) % 8);
+        ui.Y = 0.2f + 0.09f * ((n - 1) % 7);   // below the editor's toolbar, so the new element can be seen and dragged
         var obj = new SceneObject { Name = $"{kind} {n}" };
         obj.Components.Add(ui);
         _scene.Add(obj);
@@ -4327,7 +4585,7 @@ public sealed class EditorApp
             Animators.Reset(_scene);
             _uiMode = false;
             _mode = EditorMode.Play;
-            Console.WriteLine("Play mode. P to stop and restore the scene.");
+            Console.WriteLine("Play mode. Press Escape or Stop to restore the scene.");
             if (_graphics == GraphicsApi.Metal) VulkanScripts.WarnUnavailable(_scene);
         }
         else
@@ -4350,7 +4608,7 @@ public sealed class EditorApp
     private (SceneObject Obj, CameraComponent Cam)? GameCamera()
     {
         foreach (var obj in _scene.All)
-            if (obj.Components.OfType<CameraComponent>().FirstOrDefault() is { } cam)
+            if (obj.Components.First<CameraComponent>() is { } cam)
                 return (obj, cam);
         return null;
     }
@@ -4391,7 +4649,7 @@ public sealed class EditorApp
         var world = obj.WorldMatrix;
         var center = world.Translation;
         float radius = 0.5f;
-        if (obj.Components.OfType<MeshRenderer>().FirstOrDefault() is { Model.Length: > 0 } mr)
+        if (obj.Components.First<MeshRenderer>() is { Model.Length: > 0 } mr)
         {
             try
             {
@@ -4411,7 +4669,7 @@ public sealed class EditorApp
             }
         }
 
-        if (obj.Components.OfType<SpriteRenderer>().FirstOrDefault() is { } sprite && _sprites.Model(sprite) is { } spriteModel)
+        if (obj.Components.First<SpriteRenderer>() is { } sprite && _sprites.Model(sprite) is { } spriteModel)
         {
             center = Vector3.Transform((spriteModel.BoundsMin + spriteModel.BoundsMax) / 2f, world);
             float scale = MathF.Max(new Vector3(world.M11, world.M12, world.M13).Length(), new Vector3(world.M21, world.M22, world.M23).Length());
@@ -4555,19 +4813,19 @@ public sealed class EditorApp
                 var localOrigin = Vector3.Transform(origin, toLocal);
                 var localDir = Vector3.TransformNormal(direction, toLocal);
 
-                if (obj.Components.OfType<Terrain>().FirstOrDefault() is { } terrain)
+                if (obj.Components.First<Terrain>() is { } terrain)
                 {
                     float reach = (terrain.Width + terrain.Length + terrain.Height) * 4f;
                     if (localDir.LengthSquared() > 1e-12f && terrain.Raycast(localOrigin, localDir, reach, out float t))
                         distance = Vector3.Distance(origin, Vector3.Transform(localOrigin + Vector3.Normalize(localDir) * t, world));
                 }
 
-                foreach (var sprite in obj.Components.OfType<SpriteRenderer>())
+                foreach (var sprite in obj.Components.Each<SpriteRenderer>())
                     if (_sprites.Model(sprite) is { } spriteModel &&
                         RayBox(localOrigin, localDir, spriteModel.BoundsMin, spriteModel.BoundsMax, out float st))
                         distance = MathF.Min(distance, Vector3.Distance(origin, Vector3.Transform(localOrigin + localDir * st, world)));
 
-                if (obj.Components.OfType<MeshRenderer>().FirstOrDefault() is { Model.Length: > 0 } mr)
+                if (obj.Components.First<MeshRenderer>() is { Model.Length: > 0 } mr)
                 {
                     try
                     {
@@ -4583,7 +4841,7 @@ public sealed class EditorApp
                 }
             }
 
-            if (distance == float.MaxValue && !obj.Components.OfType<Terrain>().Any() &&
+            if (distance == float.MaxValue && !obj.Components.Has<Terrain>() &&
                 !obj.Components.OfType<MeshRenderer>().Any(m => m.Model.Length > 0) &&
                 !obj.Components.OfType<SpriteRenderer>().Any(sp => _sprites.Model(sp) is not null) &&
                 ProjectToScreen(world.Translation, viewProj, area) is { } screen &&
@@ -4642,14 +4900,14 @@ public sealed class EditorApp
         foreach (var obj in new[] { _selected }.Concat(SelectedExtras()).Distinct())
         {
             GlbModel? model = null;
-            if (obj.Components.OfType<MeshRenderer>().FirstOrDefault() is { Model.Length: > 0 } mr)
+            if (obj.Components.First<MeshRenderer>() is { Model.Length: > 0 } mr)
             {
                 try { model = _assets.GetModel(mr.Model); }
                 catch (Exception) { /* drawn as a marker */ }
             }
-            if (model is null && obj.Components.OfType<SpriteRenderer>().FirstOrDefault() is { } sprite)
+            if (model is null && obj.Components.First<SpriteRenderer>() is { } sprite)
                 model = _sprites.Model(sprite);   // a sprite is outlined around its rectangle
-            _outline.Draw(draw, obj, model, obj.Components.OfType<Terrain>().FirstOrDefault(), obj == _selected, viewProj,
+            _outline.Draw(draw, obj, model, obj.Components.First<Terrain>(), obj == _selected, viewProj,
                           size, eye, seconds);
         }
     }
@@ -4660,7 +4918,7 @@ public sealed class EditorApp
         if (_is2D)
         {
             // Straight at the X-Y plane from in front, around the middle of the objects (the cameras aside, which sit out in Z).
-            var flat = _scene.All.Where(o => !o.Components.OfType<CameraComponent>().Any()).Select(o => o.Position).ToList();
+            var flat = _scene.All.Where(o => !o.Components.Has<CameraComponent>()).Select(o => o.Position).ToList();
             var middle = flat.Count == 0 ? Vector3.Zero : flat.Aggregate(Vector3.Zero, (a, b) => a + b) / flat.Count;
             float reach = flat.Count == 0 ? 0f : flat.Max(p => MathF.Max(MathF.Abs(p.X - middle.X) / VulkanContext.SceneAspect, MathF.Abs(p.Y - middle.Y)));
             _camera.Position = new Vector3(middle.X, middle.Y, MathF.Min(100f, _camera.Far * 0.5f));

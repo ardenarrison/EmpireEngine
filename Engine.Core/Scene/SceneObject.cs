@@ -24,7 +24,7 @@ public abstract class Component
     public void Destroy(SceneObject? target, float delay = 0f) => Scene.Destroy(target, delay);
 
     // Another component on the same object, e.g. GetComponent<MeshRenderer>(). Null when there is none.
-    public T? GetComponent<T>() where T : Component => Object?.Components.OfType<T>().FirstOrDefault();
+    public T? GetComponent<T>() where T : Component => Object?.Components.First<T>();
 
     // Called once when the object is destroyed with Destroy, just before it leaves the scene, for components written in
     // scripts that had started.

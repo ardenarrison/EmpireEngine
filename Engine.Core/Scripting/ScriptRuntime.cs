@@ -103,7 +103,7 @@ public static class ScriptRuntime
     internal static void NotifyLoaded(IEnumerable<SceneObject> objects)
     {
         foreach (var obj in objects)
-            foreach (var comp in obj.Components.OfType<ScriptComponent>())
+            foreach (var comp in obj.Components.Each<ScriptComponent>())
             {
                 if (comp.Instance is not { } script || !comp.Started)
                     continue;
@@ -142,7 +142,7 @@ public static class ScriptRuntime
     // Tells every script on obj that it started (enter) or stopped touching other.
     internal static void Collision(SceneObject obj, SceneObject other, bool enter)
     {
-        foreach (var comp in obj.Components.OfType<ScriptComponent>())
+        foreach (var comp in obj.Components.Each<ScriptComponent>())
         {
             if (comp.Instance is not { } script)
                 continue;
@@ -164,7 +164,7 @@ public static class ScriptRuntime
     // Tells every script on obj that it started (enter) or stopped overlapping other, where one of the two is a trigger.
     internal static void Trigger(SceneObject obj, SceneObject other, bool enter)
     {
-        foreach (var comp in obj.Components.OfType<ScriptComponent>())
+        foreach (var comp in obj.Components.Each<ScriptComponent>())
         {
             if (comp.Instance is not { } script)
                 continue;
@@ -187,9 +187,17 @@ public static class ScriptRuntime
     // list because a script can add objects. Those start on the next frame, so a script that makes copies of itself can't run away.
     internal static void Run(Engine.Core.Scene.Scene scene)
     {
-        foreach (var obj in scene.All.ToList())
-            foreach (var comp in obj.Components.OfType<ScriptComponent>().ToList())
+        // Indexes up to the counts at the start, so objects and components a script adds wait for the next frame, without a copy of every list.
+        var objects = scene.Objects;
+        int objectCount = objects.Count;
+        for (int i = 0; i < objectCount && i < objects.Count; i++)
+        {
+            var obj = objects[i];
+            var components = obj.Components;
+            int componentCount = components.Count;
+            for (int j = 0; j < componentCount && j < components.Count; j++)
             {
+                if (components[j] is not ScriptComponent comp) continue;
                 if (comp.Instance is null && (comp.ComponentInstance is null || comp.ComponentStopped))
                     continue;
                 try
@@ -211,5 +219,6 @@ public static class ScriptRuntime
                     comp.ComponentStopped = true;   // the component stays on the object, but no longer runs
                 }
             }
+        }
     }
 }
