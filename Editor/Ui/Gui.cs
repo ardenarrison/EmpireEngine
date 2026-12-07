@@ -127,6 +127,7 @@ public sealed class Gui
     private string? _openPopup;
     private float2 _popupPos;
     private float _popupWidth;
+    private float _popupScroll;
     private string? _openMenu;
 
     public Box LastItem { get; private set; }
@@ -304,6 +305,12 @@ public sealed class Gui
     // follows its newest message. The content height it uses is last frame's, so call it for a few frames after a change.
     public void ScrollChildToEnd(string childId) => _scrollToEnd.Add(_w.Id + "/" + childId);
 
+    // Scrolls the current window so the last item is at the top from the next frame, to show what was just opened under it.
+    public void ScrollToLastItem()
+    {
+        if (_w.Scrolls) _scroll[_w.Id] = _w.Scroll + (LastItem.Y - _w.Content.Y);
+    }
+
     private void BeginLayout(Frame frame)
     {
         if (frame.Scrolls)
@@ -350,11 +357,21 @@ public sealed class Gui
     public void OpenPopup(string id, float2 at, float width)
     {
         _openPopup = id;
+        _popupScroll = 0f;
         _popupPos = at;
         _popupWidth = width;
     }
 
     public bool IsPopupOpen(string id) => _openPopup == id;
+
+    // Closes the open menu or dropdown, if there is one. For Escape.
+    public bool CloseMenus()
+    {
+        if (_openPopup is null && _openMenu is null) return false;
+        _openPopup = null;
+        _openMenu = null;
+        return true;
+    }
 
     public bool BeginPopup(string id)
     {
@@ -362,6 +379,13 @@ public sealed class Gui
         float height = _popupHeights.GetValueOrDefault(id, 200f);
         float x = Math.Min(_popupPos.X, Size.X - _popupWidth - 4f);
         float y = _popupPos.Y + height > Size.Y - 4f ? Math.Max(4f, _popupPos.Y - height) : _popupPos.Y;
+        // A menu taller than the window starts at the top, and the wheel slides it so every item can be reached.
+        float overflow = height - (Size.Y - 8f);
+        if (overflow > 0f)
+        {
+            _popupScroll = Math.Clamp(_popupScroll - _wheel * 40f, 0f, overflow);
+            y = 4f - _popupScroll;
+        }
         BeginWindow("##popup:" + id, new Box(x, y, _popupWidth, height), flags: WindowFlags.Popup | WindowFlags.NoScroll);
         _w.Content = new Box(x + 4, y + 4, _popupWidth - 8, height - 8);
         _w.CursorY = _w.Content.Y;
@@ -539,7 +563,12 @@ public sealed class Gui
     // False for items scrolled entirely out of their window, which can skip drawing.
     private bool Visible(Box box) => _w.Clip is not { } clip || (box.Y + box.H > clip.Y && box.Y < clip.Y + clip.H);
 
-    public void TextDisabled(string text) => Text(text, DimColor);
+    // A hint in dim text. One too long for its panel wraps rather than running off the edge.
+    public void TextDisabled(string text)
+    {
+        if (C.MeasureText(text) > AvailWidth && AvailWidth > 120f) TextWrapped(text, DimColor);
+        else Text(text, DimColor);
+    }
 
     public void TextWrapped(string text, float4? color = null)
     {
@@ -748,8 +777,24 @@ public sealed class Gui
             Focus(id, text, numeric: true);
 
         C.Rect(box.X, box.Y, box.W, box.H, held ? ButtonDown : hover ? FieldHover : FieldColor);
+        text = FewerDecimals(text, box.W - 6f);
         C.Text(Fit(text, box.W - 6f), box.X + Math.Max(3f, (box.W - C.MeasureText(text)) / 2f), TextTop(box.Y, box.H), TextColor);
         return changed;
+    }
+
+    // A number too wide for its box loses decimal places rather than being cut off, so 219.4375 reads "219.4", not "219...".
+    // Only what is shown changes: clicking the box still edits the full value.
+    private string FewerDecimals(string text, float width)
+    {
+        int dot = text.IndexOf('.');
+        if (dot < 0 || C.MeasureText(text) <= width) return text;
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)) return text;
+        for (int places = Math.Min(text.Length - dot - 2, 15); places >= 0; places--)
+        {
+            string shorter = Math.Round(value, places).ToString(places == 0 ? "0" : "0." + new string('#', places), CultureInfo.InvariantCulture);
+            if (C.MeasureText(shorter) <= width || places == 0) return shorter == "-0" ? "0" : shorter;
+        }
+        return text;
     }
 
     private static string FormatDouble(double value)
@@ -837,6 +882,7 @@ public sealed class Gui
 
         C.Rect(box.X, box.Y, box.W, box.H, held ? ButtonDown : hover ? FieldHover : FieldColor);
         string text = Format(value, integer);
+        text = FewerDecimals(text, box.W - 6f);
         C.Text(Fit(text, box.W - 6f), box.X + Math.Max(3f, (box.W - C.MeasureText(text)) / 2f), TextTop(box.Y, box.H), TextColor);
         return changed;
     }

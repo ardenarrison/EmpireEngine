@@ -176,6 +176,31 @@ Simulate(hullScene, 3);
 Check(tile.Position.Y > 0f && tile.Position.Y < 0.05f && tile.Components.OfType<Rigidbody>().Single().Velocity.Length() < 0.05f,
       "a mesh collider on a moving rigidbody lands and rests on the floor");
 
+// MovePosition / MoveRotation: a kinematic body glides to the pose and carries a box resting on it; a dynamic body is placed there.
+var moveScene = PhysicsScene();
+var platform = new SceneObject { Position = new(0, 1, 0) };
+var platformBody = new Rigidbody { IsKinematic = true };
+platform.Components.Add(platformBody);
+platform.Components.Add(new BoxCollider { Size = new(4, 1, 4) });
+moveScene.Add(platform);
+var rider = Dynamic(moveScene, new(0, 2.05f, 0), new BoxCollider());
+Simulate(moveScene, 0.5f);
+for (int i = 0; i < 60; i++)
+{
+    platformBody.MovePosition(platform.Position + new Vector3(2f / 60f, 0, 0));
+    platformBody.MoveRotation(Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f));
+    moveScene.Physics.Step(moveScene, 1f / 60f);
+}
+Check(MathF.Abs(platform.Position.X - 2f) < 0.01f && MathF.Abs(platform.Position.Y - 1f) < 0.01f, "a kinematic MovePosition reaches the target");
+Check(MathF.Abs(Quaternion.Dot(platform.Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f))) > 0.999f, "a kinematic MoveRotation reaches the target");
+Check(rider.Position.X > 1f, "a kinematic body carries a box resting on it");
+var movedBall = Dynamic(moveScene, new(8, 5, 8), new SphereCollider());
+var movedBallBody = movedBall.Components.OfType<Rigidbody>().Single();
+movedBallBody.UseGravity = false;
+movedBallBody.MovePosition(new(-7, 5, 6));
+moveScene.Physics.Step(moveScene, 1f / 60f);
+Check(MathF.Abs(movedBall.Position.X + 7f) < 0.05f && MathF.Abs(movedBall.Position.Z - 6f) < 0.05f, "a dynamic MovePosition places the body");
+
 // ---- 6. Duplicating an object copies its subtree with new ids --------------------------------
 var dupScene = new Scene();
 var crate = new SceneObject { Name = "Crate", Position = new(1, 2, 3), Scale = new(2, 2, 2) };
@@ -1071,6 +1096,37 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
     Check(texturedBack.Heightmap == "Textures/hills.png" && texturedBack.ColorTexture == "grass.png" && texturedBack.NormalMap == "missing.png" &&
           texturedBack.NormalStrength == 0.5f && texturedBack.TextureTiling == 4f, "a terrain's heightmap, textures and their settings survive saving");
     Check(!SceneSerializer.ToJson(sceneT).Contains("colorTexture", StringComparison.OrdinalIgnoreCase), "a terrain without textures saves no texture fields");
+    Check(!SceneSerializer.ToJson(sceneT).Contains("trees", StringComparison.OrdinalIgnoreCase), "a terrain without trees saves no tree fields");
+
+    // Instanced trees: saving, removing, and trunk collision
+    var forest = new Terrain { Width = 40f, Length = 40f, Height = 10f };
+    forest.Flatten(0f);
+    var pines = forest.GetTreeBatch("Models/Tree.glb", new Vector3(0f, 1f, 0f), new Vector3(1f, 2f, 1f));
+    forest.AddTree(pines, new TreeInstance(new Vector3(0f, 0f, 0f), 0.5f, 1f));
+    forest.AddTree(pines, new TreeInstance(new Vector3(10f, 0f, 5f), 1.5f, 2f));
+    forest.AddTree(forest.GetTreeBatch("Models/Oak.glb", Vector3.Zero, Vector3.One), new TreeInstance(new Vector3(-8f, 0f, -8f), 0f, 1f));
+    Check(forest.TreeCount == 3 && forest.TreeBatches.Count == 2 && forest.AnyTreeWithin(9.5f, 5f, 1f) && !forest.AnyTreeWithin(20f, 20f, 1f), "trees are kept in batches by model");
+    forest.TreeCollision = true;
+    var forestScene = new Scene();
+    var forestHolder = new SceneObject { Name = "Forest" };
+    forestHolder.Components.Add(forest);
+    forestScene.Add(forestHolder);
+    var forestBack = SceneSerializer.FromJson(SceneSerializer.ToJson(forestScene)).Find(forestHolder.Id)!.Components.OfType<Terrain>().Single();
+    Check(forestBack.TreeCount == 3 && forestBack.TreeCollision && forestBack.TreeBatches[0].Model == "Models/Tree.glb" &&
+          forestBack.TreeBatches[0].TrunkSize == new Vector3(1f, 2f, 1f) && forestBack.TreeBatches[0].Trees[1] == new TreeInstance(new Vector3(10f, 0f, 5f), 1.5f, 2f),
+          "trees, their trunk boxes and the collision setting survive saving");
+
+    var dropped = new SceneObject { Position = new Vector3(0f, 6f, 0f) };
+    dropped.Components.Add(new Rigidbody());
+    dropped.Components.Add(new BoxCollider { Size = Vector3.One });
+    forestScene.Add(dropped);
+    for (int i = 0; i < 240; i++) forestScene.Physics.Step(forestScene, 1f / 60f);
+    Check(MathF.Abs(dropped.Position.Y - 2.5f) < 0.1f, "a box dropped on a tree trunk comes to rest on it");
+    forest.TreeCollision = false;
+    dropped.Position = new Vector3(0f, 6f, 0f);
+    for (int i = 0; i < 240; i++) forestScene.Physics.Step(forestScene, 1f / 60f);
+    Check(MathF.Abs(dropped.Position.Y - 0.5f) < 0.1f, "with tree collision off the box falls to the ground");
+    Check(forest.RemoveTreesNear(10f, 5f, 1f) == 1 && forest.TreeCount == 2 && forest.TreeVersion > forestBack.TreeVersion - 10, "trees can be pulled up by distance");
 
     // File > Change Project
     string projectsFolder = Path.Combine(Path.GetTempPath(), $"empire-projects-{Guid.NewGuid():N}");
@@ -1961,6 +2017,9 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
     Check(Read("-target-framerate 60", out _) == new WindowOptions(TargetFrameRate: 60) && Read("-target-framerate=0", out _).TargetFrameRate == 0 &&
           Read("-target-framerate fast -target-framerate 5000", out var rateProblems).TargetFrameRate is null && rateProblems.Split('\n').Length == 2,
           "-target-framerate is read, and a value that can't be used is ignored and described");
+    Check(Read("-show-fps 1", out _).ShowFps == true && Read("-show-fps=0", out _).ShowFps == false && Read("", out _).ShowFps is null &&
+          Read("-show-fps maybe", out var fpsProblems).ShowFps is null && fpsProblems.Contains("-show-fps maybe"),
+          "-show-fps is read as 1 or 0");
     {
         // 30 frames held to 100 a second take about 0.3 seconds; with no limit they take no time.
         var limiter = new Engine.Brutal.Gfx.FrameLimiter();
@@ -4952,6 +5011,26 @@ if (!OperatingSystem.IsWindows())
     {
         Directory.Delete(project, recursive: true);
     }
+}
+
+// ---- safe saving and damaged models ----
+{
+    string safeDir = Path.Combine(Path.GetTempPath(), $"empire-safe-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(safeDir);
+    try
+    {
+        string file = Path.Combine(safeDir, "a.txt");
+        SafeFile.WriteAllText(file, "one");
+        SafeFile.WriteAllText(file, "two");
+        Check(File.ReadAllText(file) == "two" && !File.Exists(file + ".tmp"), "a file saved safely holds the new text and leaves no temp file behind");
+
+        var glb = Path.Combine(safeDir, "bad.glb");
+        File.WriteAllText(glb, "{\"accessors\":[],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":5}}]}]}");
+        bool clean = false;
+        try { ModelLoader.Load(glb); } catch (InvalidDataException) { clean = true; } catch (Exception) { }
+        Check(clean, "a damaged model raises InvalidDataException instead of a crash-type error");
+    }
+    finally { Directory.Delete(safeDir, recursive: true); }
 }
 
 Console.WriteLine(failures == 0 ? "\nAll checks passed." : $"\n{failures} check(s) failed.");

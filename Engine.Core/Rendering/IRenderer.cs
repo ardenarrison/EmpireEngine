@@ -19,6 +19,13 @@ public interface IRenderer : IDisposable
     // The same with an animation pose (null for the resting pose). The pose is read now, so it may be changed afterwards.
     void DrawModel(string key, Matrix4x4 world, Vector4 tint, Animation.ModelPose? pose);
 
+    // Many copies of one model, one world matrix each, in a single draw (GPU instancing where the renderer supports it).
+    // The matrices are copied, so the span can be reused. A renderer without instancing draws them one by one.
+    void DrawModelInstanced(string key, ReadOnlySpan<Matrix4x4> worlds, Vector4 tint)
+    {
+        foreach (var world in worlds) DrawModel(key, world, tint);
+    }
+
     // The sky, ambient light and extra lights for the frame about to be drawn (the sun is passed to BeginFrame). Call
     // it before BeginFrame. loadImage finds the sky panorama when the environment uses one (path relative to the project).
     void SetLighting(EnvironmentData environment, IReadOnlyList<LightData> lights, Func<string, ImageData>? loadImage = null);

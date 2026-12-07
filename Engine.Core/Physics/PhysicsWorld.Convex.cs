@@ -72,7 +72,7 @@ public sealed partial class PhysicsWorld
         {
             string path = collider.Model.Length > 0
                 ? collider.Model
-                : obj.Components.OfType<MeshRenderer>().FirstOrDefault()?.Model ?? "";
+                : obj.Components.First<MeshRenderer>()?.Model ?? "";
             if (path.Length == 0)
             {
                 Warn($"'{obj.Name}': the mesh collider has no model. Add a Mesh component or set the collider's model.");

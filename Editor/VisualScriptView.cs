@@ -176,6 +176,8 @@ public sealed class VisualScriptView
         _lastMouse = _input.Mouse;
         if (!uiWantsMouse && _wheel != 0f && _menu is null && InWorkspace(_input.Mouse))
             ZoomAt(_input.Mouse, MathF.Pow(1.1f, Math.Clamp(_wheel, -3f, 3f)));
+        else if (!uiWantsMouse && _wheel != 0f && _menu is null && _input.Mouse.X < PaletteW && _input.Mouse.Y > PanelTop)
+            _paletteScroll = Math.Max(0f, _paletteScroll - _wheel * 60f);   // clamped to the list when it is drawn
 
         if (_input.Pressed && !uiWantsMouse) OnPress(_input.Mouse);
         if (_input.Down && _pending != PendingKind.None) OnDrag(_input.Mouse);
@@ -268,7 +270,9 @@ public sealed class VisualScriptView
                 {
                     var box = new Box(10, y, PaletteW - 20f, ItemH);
                     c.Rect(box.X, box.Y, box.W, box.H, CategoryColor(category));
-                    c.Text(Fit(c, Plain(spec.Label), box.W - 12f), box.X + 6f, TopOf(box.Y, box.H), Ink);
+                    // The two "if" blocks share a header, so the palette says which one has the else.
+                    string name = Plain(spec.Label) + (spec.Shape == BlockShape.IfElse ? " .. else" : "");
+                    c.Text(Fit(c, name, box.W - 12f), box.X + 6f, TopOf(box.Y, box.H), Ink);
                     _palette.Add(new PaletteHit(box, spec));
                 }
                 y += ItemH + 4f;
@@ -1115,7 +1119,7 @@ public sealed class VisualScriptView
 
         Directory.CreateDirectory(_scriptsFolder);
         _path = Path.Combine(_scriptsFolder, className + ".visualcode");
-        File.WriteAllText(_path, _graph.ToJson());
+        Engine.Core.Serialization.SafeFile.WriteAllText(_path, _graph.ToJson());
         VisualScriptSync.Sync(_scriptsFolder);
         Status($"Saved {className}.visualcode. {Summary(result)}");
     }

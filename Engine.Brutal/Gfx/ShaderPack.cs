@@ -12,7 +12,7 @@ public static class ShaderPack
     // A new shader has to be added here. The editor stops with a message the first time it compiles one that isn't.
     public static IReadOnlyList<ShaderSource> All =>
     [
-        BrutalRenderer.ModelVertexShader, BrutalRenderer.ModelFragmentShader, BrutalRenderer.SkyVertexShader, BrutalRenderer.SkyFragmentShader,
+        BrutalRenderer.ModelVertexShader, BrutalRenderer.InstancedVertexShader, BrutalRenderer.ModelFragmentShader, BrutalRenderer.SkyVertexShader, BrutalRenderer.SkyFragmentShader,
         Canvas2D.VertexShader, Canvas2D.FragmentShader,
         ParticleRenderer.VertexShader, ParticleRenderer.FragmentShader,
         .. PostProcessShaders.All,

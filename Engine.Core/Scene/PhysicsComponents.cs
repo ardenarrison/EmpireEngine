@@ -66,12 +66,29 @@ public class Rigidbody : Component
 
     public void AddTorque(float x, float y, float z, ForceMode mode = ForceMode.Force) => AddTorque(new Vector3(x, y, z), mode);
 
+    internal Vector3? PendingMovePosition;
+    internal Quaternion? PendingMoveRotation;
+
+    // Moves the object to a world position at the next physics step. A kinematic body glides there with the velocity needed,
+    // so it carries and pushes whatever it touches on the way; any other body is placed there at once. The last call before a step wins.
+    public void MovePosition(Vector3 position) => PendingMovePosition = position;
+
+    // Turns the object to a world rotation at the next physics step, the same way as MovePosition.
+    public void MoveRotation(Quaternion rotation)
+    {
+        float lengthSquared = rotation.LengthSquared();
+        if (!float.IsFinite(lengthSquared) || lengthSquared < 1e-12f) return;   // not a rotation: ignore it rather than write NaN
+        PendingMoveRotation = Quaternion.Normalize(rotation);
+    }
+
     internal void ClearPending()
     {
         PendingImpulse = Vector3.Zero;
         PendingVelocity = Vector3.Zero;
         PendingAngularImpulse = Vector3.Zero;
         PendingAngularVelocity = Vector3.Zero;
+        PendingMovePosition = null;
+        PendingMoveRotation = null;
     }
 }
 

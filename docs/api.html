@@ -81,6 +81,7 @@
     <tr><td><code>Vector3 Position</code>, <code>Quaternion Rotation</code>, <code>Vector3 Scale</code></td><td>Relative to the parent</td></tr>
     <tr><td><code>SceneObject? Parent</code>, <code>List&lt;SceneObject&gt; Children</code></td><td>Read these, and change them only through <code>Scene.SetParent</code>, <code>Add</code> and <code>Remove</code></td></tr>
     <tr><td><code>List&lt;Component&gt; Components</code></td><td>In the order they were added</td></tr>
+    <tr><td><code>Components.First&lt;T&gt;()</code>, <code>Has&lt;T&gt;()</code>, <code>Each&lt;T&gt;()</code></td><td>The first component of a type (or null), whether there is one, or all of them in a <code>foreach</code>. Unlike <code>OfType&lt;T&gt;()</code> they make no garbage, so use them in code that runs every frame. Needs <code>using Engine.Core.Scene;</code></td></tr>
     <tr><td><code>Matrix4x4 LocalMatrix</code>, <code>WorldMatrix</code></td><td>Transforms; <code>WorldMatrix.Translation</code> is the world position</td></tr>
     <tr><td><code>string SceneName</code></td><td>The loaded scene it came from</td></tr>
     <tr><td><code>bool Persistent</code></td><td>True after <code>DontDestroyOnLoad</code></td></tr>
@@ -97,6 +98,8 @@
     <tr><td><code>static List&lt;SceneObject&gt; FindObjectsWithName(string)</code></td><td>Every such object</td></tr>
     <tr><td><code>static SceneObject? FindWithTag(string)</code>, <code>static List&lt;SceneObject&gt; FindObjectsWithTag(string)</code></td><td>The first object with that tag, or every one</td></tr>
     <tr><td><code>IEnumerable&lt;SceneObject&gt; All</code>, <code>Roots</code>, <code>InHierarchyOrder</code></td><td>Every object; top-level ones; parents before children</td></tr>
+    <tr><td><code>IReadOnlyList&lt;SceneObject&gt; Objects</code></td><td>The same objects as <code>All</code>, as a list. Looping over it by index makes no garbage, which suits code that runs every frame</td></tr>
+    <tr><td><code>static List&lt;SceneObject&gt; Subtree(SceneObject)</code></td><td>The object and everything under it, parents before children. A new list, so you can change the scene while looping over it</td></tr>
     <tr><td><code>void Add(SceneObject, SceneObject? parent = null)</code></td><td>Add an object (and its children)</td></tr>
     <tr><td><code>void Remove(SceneObject)</code></td><td>Take it and its children out</td></tr>
     <tr><td><code>int RemoveWhere(Func&lt;SceneObject, bool&gt;)</code></td><td>Remove every match</td></tr>
@@ -168,6 +171,7 @@
     <tr><td><code>AddForce(Vector3 or x, y, z, ForceMode mode = Force)</code></td><td>Push; see <a href="physics.html#forces">ForceMode</a></td></tr>
     <tr><td><code>AddImpulse(Vector3)</code></td><td>Instant kick</td></tr>
     <tr><td><code>AddTorque(Vector3 or x, y, z, ForceMode mode = Force)</code></td><td>Spin around a world axis</td></tr>
+    <tr><td><code>MovePosition(Vector3)</code>, <code>MoveRotation(Quaternion)</code></td><td>Move or turn to a world pose at the next physics step. A kinematic body glides there and carries what it touches; other bodies are placed there at once. <code>MoveRotation</code> ignores a value that isn't a rotation, such as all zeros</td></tr>
     <tr><td><code>Velocity</code>, <code>AngularVelocity</code></td><td>Units/s and radians/s, world space</td></tr>
     <tr><td><code>Mass</code>, <code>UseGravity</code>, <code>IsKinematic</code>, <code>FreezeRotation</code>, <code>Drag</code>, <code>AngularDrag</code></td><td>Settings</td></tr>
   </tbody>
@@ -235,7 +239,7 @@
 <p><code>GetHeight(owner, worldPos)</code>, <code>HeightAt</code>, <code>NormalAt</code>, <code>LayerAt</code>, <code>Sculpt</code>, <code>Generate</code>, <code>Flatten</code>, <code>SmoothAll</code>, <code>GetHeight01</code>, <code>SetHeight01</code>, <code>PointAt</code>, <code>Raycast</code>, <code>Resize</code>, and the layer methods. <a href="terrain.html#from-scripts">Guide →</a></p>
 
 <h2>UI controls</h2>
-<p><code>Button</code> (<code>OnClick</code>, <code>Clicked</code>, <code>Click()</code>), <code>TextField</code> (<code>Text</code>, <code>OnChanged</code>, <code>OnSubmit</code>, <code>IsFocused</code>), <code>Checkbox</code> (<code>IsChecked</code>, <code>OnChanged</code>), <code>Dropdown</code> (<code>Selected</code>, <code>SelectedText</code>, <code>Options</code>, <code>OnChanged</code>, <code>IsOpen</code>) and <code>Bar</code> (<code>Value</code>), <code>TextLabel</code> (<code>Text</code>), all with <code>Label</code>, <code>Visible</code>, <code>Interactable</code>, <code>X</code>, <code>Y</code>, <code>Width</code>, <code>Height</code>. <code>UiControl.From&lt;T&gt;(obj)</code> finds one on an object. <code>GameUi.PointerOverUi</code> and <code>GameUi.IsTyping</code> tell the rest of the game what the UI is doing. <a href="game-ui.html#using-ui-from-scripts">Guide →</a></p>
+<p><code>Button</code> (<code>OnClick</code>, <code>Clicked</code>, <code>Click()</code>), <code>TextField</code> (<code>Text</code>, <code>OnChanged</code>, <code>OnSubmit</code>, <code>IsFocused</code>, <code>OpenKeyboard()</code>, <code>IsKeyboardOpen</code>, <code>Highlighted</code>; see <a href="game-ui.html#on-screen-keyboard">typing with a controller</a>), <code>Checkbox</code> (<code>IsChecked</code>, <code>OnChanged</code>), <code>Dropdown</code> (<code>Selected</code>, <code>SelectedText</code>, <code>Options</code>, <code>OnChanged</code>, <code>IsOpen</code>) and <code>Bar</code> (<code>Value</code>), <code>TextLabel</code> (<code>Text</code>), all with <code>Label</code>, <code>Visible</code>, <code>Interactable</code>, <code>X</code>, <code>Y</code>, <code>Width</code>, <code>Height</code>. <code>UiControl.From&lt;T&gt;(obj)</code> finds one on an object. <code>GameUi.PointerOverUi</code> and <code>GameUi.IsTyping</code> tell the rest of the game what the UI is doing. <a href="game-ui.html#using-ui-from-scripts">Guide →</a></p>
 
 <h2>Attributes</h2>
 <table>

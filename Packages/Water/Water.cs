@@ -448,7 +448,7 @@ public class Water : Component
             if (drawn.Name != "Water") thing.Parts.Add((drawn, Matrix4x4.Identity));
         }
         else
-            foreach (var collider in obj.Components.OfType<Collider>())
+            foreach (var collider in obj.Components.Each<Collider>())
             {
                 if (collider.IsTrigger) continue;
                 Matrix4x4 Placed(Vector3 size, Vector3 center) => Matrix4x4.CreateScale(size) * Matrix4x4.CreateTranslation(center);

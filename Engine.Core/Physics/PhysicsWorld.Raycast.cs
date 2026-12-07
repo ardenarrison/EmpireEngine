@@ -22,7 +22,7 @@ public sealed partial class PhysicsWorld
         foreach (var obj in scene.All)
         {
             if (ignore is not null && IsSelfOrDescendant(obj, ignore)) continue;
-            foreach (var collider in obj.Components.OfType<Collider>())
+            foreach (var collider in obj.Components.Each<Collider>())
                 if (!collider.IsTrigger && RayCollider(collider, obj, origin, dir, maxDistance, out float t, out var normal))
                     hits.Add(new RaycastHit(obj, collider, origin + dir * t, normal, t));
         }

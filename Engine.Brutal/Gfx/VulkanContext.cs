@@ -277,7 +277,13 @@ public sealed unsafe class VulkanContext : IGraphicsContext
         int width = caps.CurrentExtent.Width, height = caps.CurrentExtent.Height;
         if (width <= 0 || width == -1) { width = fallbackWidth; height = fallbackHeight; }
         _extent = new VkExtent2D { Width = width, Height = height };
-        _colorFormat = formats[0].Format;
+        // The renderer writes colors as they are (no sRGB conversion, see GpuTexture), so the swapchain must be a UNORM format.
+        // Drivers don't agree on which format they list first: MoltenVK lists B8G8R8A8_UNORM, but Mesa on Linux (e.g. the
+        // Raspberry Pi 5's V3DV) lists B8G8R8A8_SRGB first, which brightens every color a second time and washes the picture out.
+        int chosen = Array.FindIndex(formats, f => (int)f.Format == 44);                 // VK_FORMAT_B8G8R8A8_UNORM
+        if (chosen < 0) chosen = Array.FindIndex(formats, f => (int)f.Format == 37);     // VK_FORMAT_R8G8B8A8_UNORM
+        if (chosen < 0) chosen = 0;
+        _colorFormat = formats[chosen].Format;
 
         int minImages = caps.MinImageCount + 1;
         if (caps.MaxImageCount > 0 && minImages > caps.MaxImageCount) minImages = caps.MaxImageCount;
@@ -287,7 +293,7 @@ public sealed unsafe class VulkanContext : IGraphicsContext
             Surface = _surface,
             MinImageCount = minImages,
             ImageFormat = _colorFormat,
-            ImageColorSpace = formats[0].ColorSpace,
+            ImageColorSpace = formats[chosen].ColorSpace,
             ImageExtent = _extent,
             ImageArrayLayers = 1,
             ImageUsage = (VkImageUsageFlags)0x10,        // COLOR_ATTACHMENT

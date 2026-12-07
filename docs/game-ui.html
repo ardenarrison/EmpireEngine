@@ -60,6 +60,21 @@
 }</code></pre>
 <p>Add handlers in <code>Start</code>. They run on the frame the player clicks or types, before every script's <code>Update</code>. A handler that throws prints <code>UI error in OnClick of 'Play' …</code> and the other handlers still run. Lists and arrays work too: <code>public List&lt;Button&gt; levelButtons;</code>.</p>
 
+<h3 id="on-screen-keyboard">Typing with a controller</h3>
+<p><code>TextField.OpenKeyboard()</code> puts a keyboard on the screen, laid out like the Nintendo Switch's. A menu usually calls it when the player presses A on the field. It opens only if the field is visible and interactable, and a real keyboard keeps working while it's open.</p>
+<table>
+  <thead><tr><th>Controller</th><th>Does</th></tr></thead>
+  <tbody>
+    <tr><td>D-pad or left stick</td><td>Picks a key</td></tr>
+    <tr><td>A (the right face button)</td><td>Types the key</td></tr>
+    <tr><td>B (the bottom face button)</td><td>Deletes; closes the keyboard when the field is already empty</td></tr>
+    <tr><td>Y (the left face button)</td><td>Space</td></tr>
+    <tr><td>L</td><td>Shift</td></tr>
+    <tr><td>+ (Start)</td><td>OK: submits the field, as Enter does</td></tr>
+  </tbody>
+</table>
+<p>For a menu that moves between fields with the D-pad, set <code>Highlighted = true</code> on the picked field to outline it. <code>IsKeyboardOpen</code> is true while the keyboard is open for that field. <code>GameUi.IsTyping</code> stays true on the frame it closes, so check it to keep that button press from also reaching your menu.</p>
+
 <h3>Button</h3>
 <table>
   <thead><tr><th>Member</th><th>Description</th></tr></thead>
