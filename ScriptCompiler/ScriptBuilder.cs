@@ -1,3 +1,4 @@
+using System.Reflection.PortableExecutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -118,17 +119,24 @@ public static class ScriptBuilder
         var refs = new List<MetadataReference>();
         foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (!File.Exists(path))
-                continue;
-            try
-            {
+            // Native libraries are not references. On Windows they are .dll files too, beside the editor's own.
+            if (File.Exists(path) && IsDotNetAssembly(path))
                 refs.Add(MetadataReference.CreateFromFile(path));
-            }
-            catch (BadImageFormatException)
-            {
-                // Native libraries are not references. Skip them.
-            }
         }
         return refs;
+    }
+
+    // Looked at here because CreateFromFile accepts any file, and a native one only fails later, as error CS0009.
+    private static bool IsDotNetAssembly(string path)
+    {
+        try
+        {
+            using var file = new PEReader(File.OpenRead(path));
+            return file.HasMetadata;
+        }
+        catch (BadImageFormatException)
+        {
+            return false;
+        }
     }
 }
