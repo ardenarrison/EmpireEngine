@@ -35,8 +35,23 @@ public static class GameUi
     // button doesn't also fire a weapon: if (Input.GetMouseButtonDown(0) && !GameUi.PointerOverUi) Shoot();
     public static bool PointerOverUi { get; private set; }
 
-    // True while a text field has the keyboard, so movement keys can be ignored while the player types a name.
-    public static bool IsTyping => Focused is not null;
+    // True while a text field has the keyboard, so movement keys can be ignored while the player types a name. It stays true
+    // on the frame the on-screen keyboard closes, so the button press that closed it doesn't also reach the game's menus.
+    public static bool IsTyping => Focused is not null || OnScreenKeyboard.ClosedThisFrame;
+
+    // The element a script has picked with the controller, drawn with a highlight (menus that move between controls with
+    // the D-pad set it; see TextField.Highlighted).
+    public static UiElement? Highlighted { get; set; }
+
+    // Gives a text field the keyboard and opens the on-screen keyboard for it, for typing with a controller.
+    public static void OpenKeyboard(UiElement field)
+    {
+        if (field.Kind != UiKind.TextField || !field.Visible || !field.Interactable) return;
+        Focused = field;
+        OpenDropdown = null;
+        _caretClock = 0f;
+        OnScreenKeyboard.Open(field);
+    }
 
     // Whether the text caret is showing this frame: it blinks, and stays on for a moment after each key.
     public static bool CaretVisible => _caretClock % 1.0f < 0.6f;
@@ -47,7 +62,9 @@ public static class GameUi
     // Forgets everything, for a game that is about to start.
     public static void Reset()
     {
-        Hovered = Pressed = Focused = OpenDropdown = null;
+        Hovered = Pressed = Focused = OpenDropdown = Highlighted = null;
+        OnScreenKeyboard.Close();
+        OnScreenKeyboard.BeginFrame();
         HoveredOption = _pressedOption = -1;
         PointerOverUi = false;
         _caretClock = _repeatTimer = 0f;
@@ -73,8 +90,13 @@ public static class GameUi
     public static List<(SceneObject Object, UiElement Element)> Elements(Scene scene)
     {
         var list = new List<(SceneObject, UiElement)>();
+        bool any = false;
+        var all = scene.Objects;
+        for (int i = 0; i < all.Count && !any; i++)
+            any = all[i].Components.Has<UiElement>();
+        if (!any) return list;   // most scenes have no UI, and then there is no need to put the whole scene in order
         foreach (var obj in scene.InHierarchyOrder)
-            foreach (var ui in obj.Components.OfType<UiElement>())
+            foreach (var ui in obj.Components.Each<UiElement>())
                 list.Add((obj, ui));
         return list;
     }
@@ -82,6 +104,7 @@ public static class GameUi
     // One frame of UI input. Called by SceneUpdate.
     internal static void Update(Scene scene)
     {
+        OnScreenKeyboard.BeginFrame();
         var elements = Elements(scene);
         foreach (var (_, ui) in elements)
         {
@@ -95,10 +118,12 @@ public static class GameUi
         if (!Usable(Pressed)) Pressed = null;
         if (!Usable(Focused) || Focused!.Kind != UiKind.TextField) Focused = null;
         if (!Usable(OpenDropdown) || OpenDropdown!.Kind != UiKind.Dropdown) OpenDropdown = null;
+        if (Highlighted is not null && !elements.Any(e => e.Element == Highlighted)) Highlighted = null;
         SceneObject? ObjectOf(UiElement ui) => elements.First(e => e.Element == ui).Object;
 
         _caretClock += Time.unscaledDeltaTime;
         UpdatePointer(elements, ObjectOf);
+        if (OnScreenKeyboard.IsOpen && OnScreenKeyboard.Field != Focused) OnScreenKeyboard.Close();   // clicked away, or field gone
         UpdateTyping(ObjectOf);
     }
 
@@ -135,7 +160,7 @@ public static class GameUi
             }
         PointerOverUi = HoveredOption >= 0 || Hovered is not null;
 
-        if (Input.GetMouseButtonDown(MouseButton.Left))
+        if (Input.GetMouseButtonDown(MouseButton.Left) && !OnScreenKeyboard.IsOpen)   // the on-screen keyboard covers the UI
         {
             _pressedOption = HoveredOption;
             Pressed = HoveredOption < 0 && Hovered is { Interactable: true } ? Hovered : null;
@@ -201,6 +226,8 @@ public static class GameUi
             if (!char.IsControl(c) && text.Length < MaxTextLength)
                 text.Append(c);
 
+        var keyboard = OnScreenKeyboard.IsOpen ? OnScreenKeyboard.Update(text, MaxTextLength) : OnScreenKeyboard.Result.None;
+
         // Backspace deletes one character, then repeats while held.
         if (Input.GetKeyDown(Keys.Backspace))
         {
@@ -226,15 +253,17 @@ public static class GameUi
             Raise(objectOf(field), "OnChanged", field.TextHandlers, h => h(after));
         }
 
-        if (Input.GetKeyDown(Keys.Enter))
+        if (Input.GetKeyDown(Keys.Enter) || keyboard == OnScreenKeyboard.Result.Submit)
         {
             Focused = null;
+            OnScreenKeyboard.Close();
             field.Submitted = true;
             Raise(objectOf(field), "OnSubmit", field.SubmitHandlers, h => h(after));
         }
-        else if (Input.GetKeyDown(Keys.Escape))
+        else if (Input.GetKeyDown(Keys.Escape) || keyboard == OnScreenKeyboard.Result.Cancel)
         {
             Focused = null;
+            OnScreenKeyboard.Close();
         }
     }
 

@@ -53,7 +53,8 @@ public sealed class BrutalPlayer
             if (options.Fullscreen == true) fullscreen.Enter(window, options.HasSize ? new int2(width, height) : null);
             try
             {
-                RenderLoop(window, scene, fullscreen, options.HasSize && _graphics == GraphicsApi.Metal, width, height);
+                RenderLoop(window, scene, fullscreen, options.HasSize && _graphics == GraphicsApi.Metal, width, height,
+                           options.ShowFps == true);
             }
             finally
             {
@@ -67,7 +68,9 @@ public sealed class BrutalPlayer
     }
 
     // exactPixels: the game draws exactly the pixels of the size it was asked for (see GlfwAppWindow)
-    private void RenderLoop(GlfwWindow window, Scene scene, FullscreenToggle fullscreen, bool exactPixels, int width, int height)
+    // showFps: the frame rate is drawn in the window's top right corner (-show-fps 1)
+    private void RenderLoop(GlfwWindow window, Scene scene, FullscreenToggle fullscreen, bool exactPixels, int width, int height,
+                            bool showFps = false)
     {
         // Declaration order matters: renderer, then shaders, then context (disposed in reverse).
         var appWindow = new GlfwAppWindow(window, exactPixels);
@@ -116,7 +119,7 @@ public sealed class BrutalPlayer
 
         Engine.Core.Physics.PhysicsWorld.ModelLoader = _assets.GetModel;   // for mesh colliders
         Animator.ModelLoader = _assets.GetModel;                           // and for animations
-        var terrains = new TerrainDrawer(_assets.GetImage);
+        var terrains = new TerrainDrawer(_assets.GetImage, _assets.GetModel);
         var sprites = new SpriteDrawer(_assets.GetImage);
         var scriptMeshes = new ScriptMeshes();
         var (center, radius) = FitCamera(scene);
@@ -137,6 +140,7 @@ public sealed class BrutalPlayer
         });
 
         var limiter = new FrameLimiter();
+        var fps = new FpsCounter();
         while (!window.ShouldClose)
         {
             limiter.Wait(Time.targetFrameRate);   // before the frame's time is read, so a game's own pacing is part of it
@@ -187,7 +191,7 @@ public sealed class BrutalPlayer
             renderer.SetShadows(scene.Settings.Shadows && sun.Shadows, sun.ShadowStrength, sun.ShadowDistance, scene.Settings.ShadowResolution);
             renderer.BeginFrame(viewProj, eye, sun.Direction, sun.Radiance);
             foreach (var obj in scene.All)
-                foreach (var mr in obj.Components.OfType<MeshRenderer>())
+                foreach (var mr in obj.Components.Each<MeshRenderer>())
                 {
                     if (mr.Mesh is { } scriptMesh)
                     {
@@ -206,6 +210,8 @@ public sealed class BrutalPlayer
             uiCanvas.Begin();
             UiRenderer.Draw(scene, uiCanvas, gameArea);
             var points = new float2(Math.Max(window.Size.X, 1), Math.Max(window.Size.Y, 1));
+            fps.Frame(clock.Elapsed.TotalSeconds);
+            if (showFps) fps.Draw(uiCanvas, points.X);
             var pixelScale = new float2(appWindow.FramebufferSize.X / points.X, appWindow.FramebufferSize.Y / points.Y);
             renderer.EndFrame(pass => uiCanvas.Render(pass, points.X, points.Y, pixelScale));
         }
@@ -225,14 +231,14 @@ public sealed class BrutalPlayer
     private static (SceneObject Obj, CameraComponent Cam)? FindCamera(Scene scene)
     {
         foreach (var obj in scene.All)
-            if (obj.Components.OfType<CameraComponent>().FirstOrDefault() is { } cam)
+            if (obj.Components.First<CameraComponent>() is { } cam)
                 return (obj, cam);
         return null;
     }
 
     // Uses the scene's first DirectionalLight, or a default sun so lighting always has a source.
     private static DirectionalLight FindSun(Scene scene) =>
-        scene.All.SelectMany(o => o.Components.OfType<DirectionalLight>()).FirstOrDefault()
+        SceneLighting.FindSun(scene)
         ?? new DirectionalLight();
 
     private static (Vector3 Center, float Radius) FitCamera(Scene scene)

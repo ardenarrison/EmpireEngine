@@ -137,7 +137,7 @@ internal sealed class ParticleRenderer : IDisposable
         int slot = _ctx.FrameIndex;   // this slot's last frame has finished, so its buffer is free to rewrite
         int instances = _data.Count / FloatsPerInstance;
         EnsureCapacity(slot, instances);
-        _device.WriteMemory<float>(CollectionsMarshal.AsSpan(_data).ToArray(), _memories[slot], default, default);
+        _device.WriteMemory<float>((ReadOnlySpan<float>)CollectionsMarshal.AsSpan(_data), _memories[slot], default, default);
 
         WriteMatrix(_push, 0, viewProjection);
         CameraAxes(viewProjection, out var right, out var up);

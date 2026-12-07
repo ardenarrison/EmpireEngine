@@ -242,7 +242,7 @@ public static class AudioEngine
     {
         StopAll();
         foreach (var obj in scene.All)
-            foreach (var source in obj.Components.OfType<AudioSource>())
+            foreach (var source in obj.Components.Each<AudioSource>())
             {
                 source.Voice = null;
                 source.Awoke = false;
@@ -260,7 +260,7 @@ public static class AudioEngine
             UpdateListener(scene, dt);
 
             foreach (var obj in scene.All)
-                foreach (var source in obj.Components.OfType<AudioSource>())
+                foreach (var source in obj.Components.Each<AudioSource>())
                 {
                     source.SeenFrame = _frame;
                     source.Host = obj;
@@ -314,10 +314,10 @@ public static class AudioEngine
     {
         SceneObject? at = null;
         foreach (var obj in scene.All)
-            if (obj.Components.OfType<AudioListener>().Any()) { at = obj; break; }
+            if (obj.Components.Has<AudioListener>()) { at = obj; break; }
         if (at is null)
             foreach (var obj in scene.All)
-                if (obj.Components.OfType<CameraComponent>().Any()) { at = obj; break; }
+                if (obj.Components.Has<CameraComponent>()) { at = obj; break; }
 
         var world = at?.WorldMatrix ?? Matrix4x4.Identity;
         _listenerPosition = world.Translation;

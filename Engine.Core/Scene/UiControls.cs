@@ -147,6 +147,24 @@ public sealed class TextField : UiControl
     // True while the player is typing in this field.
     public bool IsFocused => GameUi.Focused == Element;
 
+    // Opens the on-screen keyboard for this field (laid out like the Nintendo Switch's), so the player can type with a
+    // controller: menus call it when A is pressed on the field. The field gets the keyboard focus too.
+    public void OpenKeyboard() => GameUi.OpenKeyboard(Element);
+
+    // True while the on-screen keyboard is open for this field.
+    public bool IsKeyboardOpen => OnScreenKeyboard.Field == Element;
+
+    // Shows the field as picked, for a menu that moves between controls with the D-pad.
+    public bool Highlighted
+    {
+        get => GameUi.Highlighted == Element;
+        set
+        {
+            if (value) GameUi.Highlighted = Element;
+            else if (GameUi.Highlighted == Element) GameUi.Highlighted = null;
+        }
+    }
+
     public void RemoveAllListeners()
     {
         Element.TextHandlers = null;

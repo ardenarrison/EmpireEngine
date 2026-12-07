@@ -110,6 +110,38 @@ public sealed class BrutalRenderer : ISceneRenderer
         }
         """;
 
+    // The same with one world matrix per instance (GPU instancing). The push constants hold the camera's view-projection in
+    // mvp and the mesh's own transform in model; each instance's matrix places the whole model in the world.
+    private const string InstancedVertexGlsl = """
+        #version 450
+        PUSH_BLOCK
+        layout(location = 0) in vec3 inPos;
+        layout(location = 1) in vec3 inNormal;
+        layout(location = 2) in vec2 inUv;
+        layout(location = 3) in vec4 inColor;
+        layout(location = 9) in mat4 inInstance;
+        layout(location = 0) out vec3 outWorldPos;
+        layout(location = 1) out vec3 outNormal;
+        layout(location = 2) out vec4 outBaseColor;
+        layout(location = 3) out vec4 outMaterial;
+        layout(location = 4) out vec3 outCamera;
+        layout(location = 5) out vec4 outSpecular;
+        layout(location = 7) out vec2 outUv;
+        layout(location = 8) out vec4 outVertexColor;
+        void main() {
+            vec4 world = inInstance * (pc.model * vec4(inPos, 1.0));
+            gl_Position = pc.mvp * world;
+            outWorldPos = world.xyz;
+            outNormal = mat3(inInstance) * (mat3(pc.model) * inNormal);
+            outBaseColor = pc.baseColor;
+            outMaterial = pc.material;
+            outCamera = pc.camera.xyz;
+            outSpecular = pc.specular;
+            outUv = inUv;
+            outVertexColor = inColor;
+        }
+        """;
+
     // Cook-Torrance: GGX distribution, Smith geometry, Schlick Fresnel.
     // Dielectric F0 comes from IOR; metallic blends F0 toward the base color.
     // Base color, roughness/metallic, emission and occlusion are multiplied by their maps; a normal map bends the normal.
@@ -341,6 +373,7 @@ public sealed class BrutalRenderer : ISceneRenderer
         .Replace("MAX_LIGHTS", SceneLighting.MaxLights.ToString());
 
     internal static readonly ShaderSource ModelVertexShader = new("pbr.vert", Expand(VertexGlsl), ShaderStage.Vertex);
+    internal static readonly ShaderSource InstancedVertexShader = new("pbr_instanced.vert", Expand(InstancedVertexGlsl), ShaderStage.Vertex);
     internal static readonly ShaderSource ModelFragmentShader = new("pbr.frag", Expand(FragmentGlsl), ShaderStage.Fragment);
     internal static readonly ShaderSource SkyVertexShader = new("sky.vert", SkyVertexGlsl, ShaderStage.Vertex);
     internal static readonly ShaderSource SkyFragmentShader = new("sky.frag", Expand(SkyFragmentGlsl), ShaderStage.Fragment);
@@ -396,9 +429,20 @@ public sealed class BrutalRenderer : ISceneRenderer
         public required Vector4 Tint { get; init; }
         public Engine.Core.Animation.ModelPose? Pose { get; init; }
         public VkBuffer?[]? Vertices { get; set; }   // per mesh: the bent copy of the vertices for this frame, or null for the original
+        public int InstanceStart { get; init; }      // GPU instancing: this draw is InstanceCount copies, with matrices from _instances[InstanceStart..]
+        public int InstanceCount { get; init; }      // 0 for an ordinary draw (World places it)
     }
 
     private readonly List<QueuedDraw> _draws = new();
+
+    // The world matrices of every instanced draw queued this frame, in one run. Copied to the GPU in one buffer per frame slot.
+    private Matrix4x4[] _instances = new Matrix4x4[256];
+    private int _instanceCount;
+    private float[] _instanceUpload = [];
+    private readonly DynamicBuffer?[] _instanceBuffers = new DynamicBuffer?[VulkanContext.FramesInFlight];
+    private readonly Dictionary<int, VkPipeline> _instancedPipelines = new();   // instanced model pipeline per MSAA sample count
+    private VkPipeline _instancedShadowPipeline;
+    private bool _hasInstancedShadowPipeline;
 
     // Vertex buffers for animated (skinned) meshes, which have new vertices every frame. Each frame slot has its own
     // set, because the GPU may still be reading the other slot's while this one is written.
@@ -468,9 +512,39 @@ public sealed class BrutalRenderer : ISceneRenderer
         return pipeline;
     }
 
-    private unsafe VkPipeline CreatePipeline(int samples, bool transparent = false)
+    // The vertex input of the model shaders: the mesh's vertices in binding 0 and, for instanced drawing, one world matrix per
+    // instance in binding 1 (four vec4 attributes at locations 9 to 12).
+    private static VkVertexInputBindingDescription[] ModelBindings(bool instanced)
     {
-        var vert = _shaders.Get(ModelVertexShader);
+        var vertices = new VkVertexInputBindingDescription { Binding = 0, Stride = (ByteSize32)VertexStride, InputRate = (VkVertexInputRate)0 };
+        if (!instanced) return new[] { vertices };
+        return new[]
+        {
+            vertices,
+            new VkVertexInputBindingDescription { Binding = 1, Stride = (ByteSize32)InstanceStride, InputRate = (VkVertexInputRate)1 },
+        };
+    }
+
+    private static VkVertexInputAttributeDescription[] ModelAttributes(bool instanced)
+    {
+        var attributes = new List<VkVertexInputAttributeDescription>
+        {
+            new() { Location = 0, Binding = 0, Format = (VkFormat)106, Offset = (ByteSize32)0 },
+            new() { Location = 1, Binding = 0, Format = (VkFormat)106, Offset = (ByteSize32)12 },
+            new() { Location = 2, Binding = 0, Format = (VkFormat)103, Offset = (ByteSize32)24 },
+            new() { Location = 3, Binding = 0, Format = (VkFormat)109, Offset = (ByteSize32)32 },
+        };
+        if (instanced)
+            for (int column = 0; column < 4; column++)
+                attributes.Add(new() { Location = 9 + column, Binding = 1, Format = (VkFormat)109, Offset = (ByteSize32)(column * 16) });
+        return attributes.ToArray();
+    }
+
+    private const int InstanceStride = 64;   // one Matrix4x4
+
+    private unsafe VkPipeline CreatePipeline(int samples, bool transparent = false, bool instanced = false)
+    {
+        var vert = _shaders.Get(instanced ? InstancedVertexShader : ModelVertexShader);
         var frag = _shaders.Get(ModelFragmentShader);
         byte[] mainName = "main\0"u8.ToArray();
 
@@ -481,17 +555,8 @@ public sealed class BrutalRenderer : ISceneRenderer
                 new VkPipelineShaderStageCreateInfo { Stage = (VkShaderStageFlags)0x1, Module = vert, Name = entry },
                 new VkPipelineShaderStageCreateInfo { Stage = (VkShaderStageFlags)0x10, Module = frag, Name = entry },
             };
-            var bindings = new[]
-            {
-                new VkVertexInputBindingDescription { Binding = 0, Stride = (ByteSize32)VertexStride, InputRate = (VkVertexInputRate)0 },
-            };
-            var attributes = new[]
-            {
-                new VkVertexInputAttributeDescription { Location = 0, Binding = 0, Format = (VkFormat)106, Offset = (ByteSize32)0 },
-                new VkVertexInputAttributeDescription { Location = 1, Binding = 0, Format = (VkFormat)106, Offset = (ByteSize32)12 },
-                new VkVertexInputAttributeDescription { Location = 2, Binding = 0, Format = (VkFormat)103, Offset = (ByteSize32)24 },
-                new VkVertexInputAttributeDescription { Location = 3, Binding = 0, Format = (VkFormat)109, Offset = (ByteSize32)32 },
-            };
+            var bindings = ModelBindings(instanced);
+            var attributes = ModelAttributes(instanced);
             var colorFormats = new[] { _ctx.ColorFormat };
             var viewport = new VkViewport { Width = _ctx.Width, Height = _ctx.Height, MinDepth = 0, MaxDepth = 1 };
             var scissor = new VkRect2D { Extent = new VkExtent2D { Width = _ctx.Width, Height = _ctx.Height } };
@@ -516,7 +581,7 @@ public sealed class BrutalRenderer : ISceneRenderer
             {
                 var vertexInput = new VkPipelineVertexInputStateCreateInfo
                 {
-                    VertexBindingDescriptionCount = 1,
+                    VertexBindingDescriptionCount = bindings.Length,
                     VertexBindingDescriptions = bindingsPtr,
                     VertexAttributeDescriptionCount = attributes.Length,
                     VertexAttributeDescriptions = attributesPtr,
@@ -599,8 +664,14 @@ public sealed class BrutalRenderer : ISceneRenderer
         cmd.SetScissor(0, new[] { new VkRect2D { Extent = new VkExtent2D { Width = _shadowSize, Height = _shadowSize } } });
 
         // With shadows off the map is only cleared: nothing reads it then.
+        bool anyInstanced = false;
         foreach (var draw in _shadowsOn ? _draws : [])
         {
+            if (draw.InstanceCount > 0)
+            {
+                anyInstanced = true;
+                continue;
+            }
             var meshes = _meshes.Get(draw.Key);
             for (int i = 0; i < meshes.Length; i++)
             {
@@ -614,27 +685,44 @@ public sealed class BrutalRenderer : ISceneRenderer
             }
         }
 
+        if (anyInstanced && _instanceBuffers[slot] is { } instanceBuffer)
+        {
+            if (!_hasInstancedShadowPipeline)
+            {
+                _instancedShadowPipeline = CreateShadowPipeline(instanced: true);
+                _hasInstancedShadowPipeline = true;
+            }
+            cmd.BindPipeline((VkPipelineBindPoint)0, _instancedShadowPipeline);
+            cmd.BindVertexBuffer(1, instanceBuffer.Buffer, default);
+            foreach (var draw in _draws)
+            {
+                if (draw.InstanceCount == 0) continue;
+                var meshes = _meshes.Get(draw.Key);
+                foreach (var mesh in meshes)
+                {
+                    if (IsTransparent(draw, mesh)) continue;
+                    WriteMatrix(_push, 0, _lightViewProjection);
+                    WriteMatrix(_push, SceneShading.OffModel, mesh.RestTransform);
+                    cmd.PushConstants(_layout, (VkShaderStageFlags)StageVertexFragment, default, _push);
+                    cmd.BindVertexBuffer(0, mesh.VertexBuffer, default);
+                    cmd.BindIndexBuffer(mesh.IndexBuffer, (ByteSize64)0, (VkIndexType)1);
+                    cmd.DrawIndexed(mesh.IndexCount, draw.InstanceCount, 0, 0, draw.InstanceStart);
+                }
+            }
+        }
+
         cmd.EndRendering();
         // The scene pass reads the map in its fragment shader, so the depth writes must finish first.
         VkUtil.Transition(cmd, _shadowImages[slot], 0x2, VulkanContext.LayoutDepthAttachment, 5, 0x200, 0x80, 0x400, 0x20);
     }
 
     // Depth-only pipeline for the shadow pass. Same vertex shader and layout; no fragment stage or color output.
-    private unsafe VkPipeline CreateShadowPipeline()
+    private unsafe VkPipeline CreateShadowPipeline(bool instanced = false)
     {
-        var vert = _shaders.Get(ModelVertexShader);
+        var vert = _shaders.Get(instanced ? InstancedVertexShader : ModelVertexShader);
         byte[] mainName = "main\0"u8.ToArray();
-        var bindings = new[]
-        {
-            new VkVertexInputBindingDescription { Binding = 0, Stride = (ByteSize32)VertexStride, InputRate = (VkVertexInputRate)0 },
-        };
-        var attributes = new[]
-        {
-            new VkVertexInputAttributeDescription { Location = 0, Binding = 0, Format = (VkFormat)106, Offset = (ByteSize32)0 },
-            new VkVertexInputAttributeDescription { Location = 1, Binding = 0, Format = (VkFormat)106, Offset = (ByteSize32)12 },
-            new VkVertexInputAttributeDescription { Location = 2, Binding = 0, Format = (VkFormat)103, Offset = (ByteSize32)24 },
-            new VkVertexInputAttributeDescription { Location = 3, Binding = 0, Format = (VkFormat)109, Offset = (ByteSize32)32 },
-        };
+        var bindings = ModelBindings(instanced);
+        var attributes = ModelAttributes(instanced);
         var viewport = new VkViewport { Width = _shadowSize, Height = _shadowSize, MinDepth = 0, MaxDepth = 1 };
         var scissor = new VkRect2D { Extent = new VkExtent2D { Width = _shadowSize, Height = _shadowSize } };
         var dynamicStates = new[] { (VkDynamicState)0, (VkDynamicState)1 };
@@ -647,7 +735,7 @@ public sealed class BrutalRenderer : ISceneRenderer
             var stage = new VkPipelineShaderStageCreateInfo { Stage = (VkShaderStageFlags)0x1, Module = vert, Name = entry };
             var vertexInput = new VkPipelineVertexInputStateCreateInfo
             {
-                VertexBindingDescriptionCount = 1,
+                VertexBindingDescriptionCount = bindings.Length,
                 VertexBindingDescriptions = bindingsPtr,
                 VertexAttributeDescriptionCount = attributes.Length,
                 VertexAttributeDescriptions = attributesPtr,
@@ -1046,6 +1134,7 @@ public sealed class BrutalRenderer : ISceneRenderer
 
         // Draws are queued, not recorded, so the shadow pass can use this frame's own positions.
         _draws.Clear();
+        _instanceCount = 0;
         _activeSlot = _shadowSlot;
         _shadowSlot = (_shadowSlot + 1) % VulkanContext.FramesInFlight;
         _framePending = true;
@@ -1057,6 +1146,59 @@ public sealed class BrutalRenderer : ISceneRenderer
 
     public void DrawModel(string key, Matrix4x4 world, Vector4 tint, Engine.Core.Animation.ModelPose? pose) =>
         _draws.Add(new QueuedDraw { Key = key, World = world, Tint = tint, Pose = pose });
+
+    // Many copies of one model drawn with GPU instancing: one draw call per mesh however many copies there are.
+    public void DrawModelInstanced(string key, ReadOnlySpan<Matrix4x4> worlds, Vector4 tint)
+    {
+        if (worlds.Length == 0) return;
+        if (worlds.Length == 1)
+        {
+            DrawModel(key, worlds[0], tint, null);
+            return;
+        }
+        if (_instanceCount + worlds.Length > _instances.Length)
+            Array.Resize(ref _instances, Math.Max(_instances.Length * 2, _instanceCount + worlds.Length));
+        worlds.CopyTo(_instances.AsSpan(_instanceCount));
+        _draws.Add(new QueuedDraw
+        {
+            Key = key, World = Matrix4x4.Identity, Tint = tint,
+            InstanceStart = _instanceCount, InstanceCount = worlds.Length,
+        });
+        _instanceCount += worlds.Length;
+    }
+
+    private VkPipeline InstancedPipelineFor(int samples)
+    {
+        if (!_instancedPipelines.TryGetValue(samples, out var pipeline))
+            _instancedPipelines[samples] = pipeline = CreatePipeline(samples, instanced: true);
+        return pipeline;
+    }
+
+    // Copies this frame's instance matrices into the slot's buffer. The slot's last frame has finished, so the buffer is free to
+    // rewrite or replace.
+    private void PrepareInstances(int slot)
+    {
+        if (_instanceCount == 0) return;
+        ulong bytes = (ulong)_instanceCount * InstanceStride;
+        var buffer = _instanceBuffers[slot];
+        if (buffer == null || buffer.Size < bytes)
+        {
+            if (buffer != null)
+            {
+                _device.DestroyBuffer(buffer.Buffer, null);
+                _device.FreeMemory(buffer.Memory, null);
+            }
+            ulong capacity = Math.Max(bytes, 1024UL * InstanceStride);
+            var (b, m) = VkUtil.CreateHostBuffer(_device, _ctx.Physical, (VkBufferUsageFlags)0x80, capacity);
+            _instanceBuffers[slot] = buffer = new DynamicBuffer { Buffer = b, Memory = m, Size = capacity };
+        }
+        // The upload array is exactly this frame's size, and is kept while the count stays the same (trees rarely change) so a
+        // frame doesn't allocate a new one.
+        if (_instanceUpload.Length != _instanceCount * 16)
+            _instanceUpload = new float[_instanceCount * 16];
+        System.Runtime.InteropServices.MemoryMarshal.Cast<Matrix4x4, float>(_instances.AsSpan(0, _instanceCount)).CopyTo(_instanceUpload);
+        _device.WriteMemory<float>(_instanceUpload, buffer.Memory, default, default);
+    }
 
     // Where a mesh goes in the world: its node's transform (the posed one while animated) then the object's.
     private static Matrix4x4 MeshWorld(QueuedDraw draw, GpuMesh mesh, int index) =>
@@ -1130,6 +1272,36 @@ public sealed class BrutalRenderer : ISceneRenderer
         }
     }
 
+    // The solid meshes of an instanced model: one draw call per mesh for every copy. A see-through mesh can't be drawn that way
+    // (its copies must blend in order of distance), so each copy of it goes into the list drawn afterwards as an ordinary draw.
+    private void RecordInstanced(QueuedDraw draw, List<(QueuedDraw Draw, int Mesh, float Distance)> transparent)
+    {
+        var cmd = _ctx.CurrentCommandBuffer;
+        var meshes = _meshes.Get(draw.Key);
+        for (int meshIndex = 0; meshIndex < meshes.Length; meshIndex++)
+        {
+            var mesh = meshes[meshIndex];
+            if (IsTransparent(draw, mesh))
+            {
+                for (int i = 0; i < draw.InstanceCount; i++)
+                {
+                    var copy = new QueuedDraw { Key = draw.Key, World = _instances[draw.InstanceStart + i], Tint = draw.Tint };
+                    var at = MeshWorld(copy, mesh, meshIndex).Translation;
+                    transparent.Add((copy, meshIndex, Vector3.DistanceSquared(at, _eye)));
+                }
+                continue;
+            }
+
+            SceneShading.WriteMeshConstants(_push, mesh.RestTransform, Matrix4x4.Identity, draw.Tint, mesh.Material);
+            WriteMatrix(_push, 0, _viewProjection);
+            cmd.PushConstants(_layout, (VkShaderStageFlags)StageVertexFragment, default, _push);
+            cmd.BindDescriptorSets((VkPipelineBindPoint)0, _layout, 1, new[] { mesh.MaterialSet }, default);
+            cmd.BindVertexBuffer(0, mesh.VertexBuffer, default);
+            cmd.BindIndexBuffer(mesh.IndexBuffer, (ByteSize64)0, (VkIndexType)1);
+            cmd.DrawIndexed(mesh.IndexCount, draw.InstanceCount, 0, 0, draw.InstanceStart);
+        }
+    }
+
     // One mesh: its matrices and material in the push constants, its textures, then the draw.
     private void RecordMesh(QueuedDraw draw, GpuMesh mesh, int meshIndex)
     {
@@ -1152,6 +1324,7 @@ public sealed class BrutalRenderer : ISceneRenderer
 
         var cmd = _ctx.CurrentCommandBuffer;
         PrepareAnimatedMeshes(_activeSlot);
+        PrepareInstances(_activeSlot);
         RenderShadowMap(cmd, _activeSlot);
 
         // This slot's last frame has finished (BeginFrame waited for it), so its buffer is free to rewrite.
@@ -1170,8 +1343,21 @@ public sealed class BrutalRenderer : ISceneRenderer
         cmd.BindPipeline((VkPipelineBindPoint)0, PipelineFor(_ctx.SampleCount));
         cmd.BindDescriptorSets((VkPipelineBindPoint)0, _layout, 0, new[] { _shadowSets[_activeSlot] }, default);
         var transparent = new List<(QueuedDraw Draw, int Mesh, float Distance)>();
+        bool anyInstanced = false;
         foreach (var draw in _draws)
-            RecordModel(draw, transparent);
+        {
+            if (draw.InstanceCount > 0) anyInstanced = true;
+            else RecordModel(draw, transparent);
+        }
+
+        if (anyInstanced && _instanceBuffers[_activeSlot] is { } instanceBuffer)
+        {
+            cmd.BindPipeline((VkPipelineBindPoint)0, InstancedPipelineFor(_ctx.SampleCount));
+            cmd.BindDescriptorSets((VkPipelineBindPoint)0, _layout, 0, new[] { _shadowSets[_activeSlot] }, default);
+            cmd.BindVertexBuffer(1, instanceBuffer.Buffer, default);
+            foreach (var draw in _draws)
+                if (draw.InstanceCount > 0) RecordInstanced(draw, transparent);
+        }
 
         // See-through meshes after every solid one, farthest first, so nearer ones blend over farther ones.
         if (transparent.Count > 0)
@@ -1209,8 +1395,15 @@ public sealed class BrutalRenderer : ISceneRenderer
                 _device.DestroyBuffer(dynamic.Buffer, null);
                 _device.FreeMemory(dynamic.Memory, null);
             }
-        foreach (var pipeline in _pipelines.Values.Concat(_transparentPipelines.Values))
+        foreach (var buffer in _instanceBuffers)
+            if (buffer != null)
+            {
+                _device.DestroyBuffer(buffer.Buffer, null);
+                _device.FreeMemory(buffer.Memory, null);
+            }
+        foreach (var pipeline in _pipelines.Values.Concat(_transparentPipelines.Values).Concat(_instancedPipelines.Values))
             _device.DestroyPipeline(pipeline, null);
+        if (_hasInstancedShadowPipeline) _device.DestroyPipeline(_instancedShadowPipeline, null);
         foreach (var pipeline in _skyPipelines.Values)
             _device.DestroyPipeline(pipeline, null);
         _device.DestroyPipelineLayout(_layout, null);

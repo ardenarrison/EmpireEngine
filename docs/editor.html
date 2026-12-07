@@ -53,8 +53,8 @@
   <thead><tr><th>Part</th><th>What it does</th></tr></thead>
   <tbody>
     <tr><td>Menu bar</td><td><em>File</em>: Save Scene, Build Project…, Package Manager…, Save and Exit, Exit. <em>Help</em>: Credits.</td></tr>
-    <tr><td>Toolbar</td><td><em>UI</em> edits the game's UI elements, <em>Play</em> runs the game, <em>VC</em> opens the visual script view, <em>Code</em> opens the C# code view, <em>Sprite</em> opens the <a href="#sprite-editor">sprite editor</a>, <em>Model</em> opens the <a href="modeling.html">Modeling</a> section (not in 2D projects). While playing it shows only <em>Stop</em>.</td></tr>
-    <tr><td>Hierarchy</td><td>Every object in the scene, children indented under their parents. <em>Add Child</em> and <em>Delete</em> act on the selection. <strong>Double-click</strong> an object to fly the editor camera to it: it keeps looking the same way and backs off far enough to see the whole object.</td></tr>
+    <tr><td>Toolbar</td><td><em>UI</em> edits the game's UI elements, <em>Play</em> runs the game, <em>VC</em> opens the visual script view, <em>Code</em> opens the C# code view, <em>Sprite</em> opens the <a href="#sprite-editor">sprite editor</a>, <em>Model</em> opens the <a href="modeling.html">Modeling</a> section (not in 2D projects). In a narrow window the buttons shrink to fit beside the tool buttons. While playing it shows only <em>Stop</em>.</td></tr>
+    <tr><td>Hierarchy</td><td>Every object in the scene, children indented under their parents. <em>Add Child</em> and <em>Delete</em> act on the selection, and are greyed out when nothing is selected. <strong>Double-click</strong> an object to fly the editor camera to it: it keeps looking the same way and backs off far enough to see the whole object.</td></tr>
     <tr><td>Tool buttons</td><td><em>None</em>, <em>Move</em> and <em>Scale</em> pick the handles shown on the selected object.</td></tr>
     <tr><td>Inspector</td><td>The selected object's name, parent, position, scale and rotation, then one section per component, then <em>Add Component</em>. Click a scene file in Assets to see that scene's settings here instead.</td></tr>
     <tr><td>Assets</td><td>Browses the project folder. Right-click a file to copy, cut, rename or delete it, or anywhere else to create something or paste. See <a href="#assets">The Assets panel</a>.</td></tr>
@@ -84,7 +84,7 @@
   <li><strong>Lighting</strong>: Point Light, Spot Light, Directional Light, Environment (sky and ambient)</li>
   <li><strong>World</strong>: Terrain</li>
   <li><strong>Effects</strong>: Particle System, plus the particle presets Fire, Explosion, Embers and Smoke</li>
-  <li><strong>UI</strong>: Button, Text Field, Checkbox, Dropdown, Bar</li>
+  <li><strong>UI</strong>: Button, Text Field, Checkbox, Dropdown, Bar, Text Label</li>
 </ul>
 <p><strong>Shapes</strong> opens a second menu of shapes that come with the engine: Cube, Sphere, Capsule, Cone, Plane and Empire, the Empire Engine crown. The Plane is a flat square that faces up and is seen only from above; scale it to make a floor, or put the Water package's Water component on it for a sea. Each is placed in front of the scene camera as an object with a Mesh Renderer. They need no file in the project and work in built games, and in 3D projects only. Change a shape's color with the Mesh Renderer's Tint, and add a collider yourself if it should be solid.</p>
 <p><strong>Prefabs</strong> (<code>.pre</code>) drag in the same way. To make one, right-click an object and choose <strong>Save as Prefab</strong>; see <a href="scenes.html">Scenes</a>.</p>
@@ -102,7 +102,7 @@
 <p>The row you clicked last is the <em>primary</em> selection: the Inspector shows it and the handles sit on it. Moving or scaling changes every selected object by the same amount.</p>
 
 <h3>Parenting</h3>
-<p>Drag a row onto another row to make it a child. <em>Add Child</em> makes a new empty object under the selection, and the Inspector's <em>Change Parent</em> picks a parent from a list. Reparenting keeps an object where it is in the world; its position, rotation and scale are rewritten relative to the new parent.</p>
+<p>Drag a row onto another row to make it a child. <em>Add Child</em> makes a new empty object under the selection, and the Inspector's <em>Change</em> button, beside <em>Parent</em>, picks a parent from a list. Reparenting keeps an object where it is in the world; its position, rotation and scale are rewritten relative to the new parent.</p>
 
 <h3>Moving and scaling</h3>
 <p>Pick <em>Move</em> or <em>Scale</em> from the tool buttons and drag a handle. Move uses the world axes (arrow tips). Scale uses the object's own axes (box tips), and the center box scales evenly: drag right to grow and left to shrink. You can also type values in the Inspector's Position, Rotation and Scale fields, or drag across them.</p>
@@ -139,7 +139,7 @@
     <tr><td><kbd>Cmd/Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo</td></tr>
     <tr><td><kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>Redo</td></tr>
     <tr><td><kbd>Cmd/Ctrl</kbd>+<kbd>D</kbd></td><td>Duplicate the selected objects and their children (in the visual script view: duplicate the selected blocks)</td></tr>
-    <tr><td><kbd>Esc</kbd></td><td>In order: stop play mode, cancel the exit prompt, stop typing in a field, close the open dialog, leave the visual script view. Otherwise it <strong>exits the editor</strong> (you're asked first if there are unsaved changes).</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>In order: stop play mode, close an open menu or list, cancel the exit prompt, stop typing in a field, close the open dialog, stop editing polygon points, then act in the open view (the sprite and model editors cancel what you're doing or go back, the visual script view closes, and the code view stays open). Otherwise it <strong>exits the editor</strong> (you're asked first if there are unsaved changes).</td></tr>
   </tbody>
 </table></div>
 
@@ -202,6 +202,8 @@
 <h2>UI mode</h2>
 <p>Press <strong>UI</strong> to see every game UI element outlined over the scene. Click one to select it and edit it in the Inspector. Press <strong>Done UI</strong> to go back. See <a href="game-ui.html">Game UI</a>.</p>
 
+<p>New elements are placed below the toolbar so you can see them. Move one with its position settings in the Inspector; it can't be dragged in the scene view.</p>
+
 <h2>Live reloading</h2>
 <p>Once a second the editor reloads models whose files changed on disk, so a re-export from Blender shows up right away. Scripts edited elsewhere are picked up the same way.</p>
 
@@ -242,7 +244,7 @@
   <li><strong>File &gt; Build Project…</strong> builds a standalone game for Windows, Mac or Linux. See <a href="building.html">Building and publishing</a>.</li>
   <li><strong>File &gt; Package Manager…</strong> turns packages on and off. See <a href="packages.html">Packages</a>.</li>
   <li><strong>File &gt; Project Settings…</strong> holds settings that belong to the project. See <a href="#project-settings">Project settings</a> below.</li>
-  <li><strong>Window &gt; Show FPS Counter</strong> shows frames per second and milliseconds per frame in a small box in the top-right corner of the scene view, averaged over half a second. In a narrow window it shows only the frames per second, and moves just below the toolbar if even that doesn't fit beside it. It is remembered in the project's <code>project-settings.json</code>.</li>
+  <li><strong>Window &gt; Show FPS Counter</strong> shows frames per second and milliseconds per frame in a small box in the top-right corner of the scene view, averaged over half a second. In a narrow window it shows only the frames per second, and moves just below the toolbar if even that doesn't fit beside it. In the code, visual script, sprite and model views it sits at the right of the menu bar. It is remembered in the project's <code>project-settings.json</code>.</li>
   <li><strong>Help &gt; Credits</strong> lists third-party software and licenses.</li>
 </ul>
 

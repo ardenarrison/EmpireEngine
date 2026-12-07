@@ -313,7 +313,9 @@ public sealed partial class PhysicsWorld
         if (va <= 0f && d4 - d3 >= 0f && d5 - d6 >= 0f)
             return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
 
-        float denom = 1f / (va + vb + vc);
+        float sum = va + vb + vc;
+        if (MathF.Abs(sum) < 1e-20f) return a;   // a zero-area triangle
+        float denom = 1f / sum;
         return a + ab * (vb * denom) + ac * (vc * denom);
     }
 

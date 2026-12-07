@@ -23,7 +23,7 @@ public sealed record TerrainLayer(string Name, Vector3 Color);
 // Base Color; on top of that you paint layers, each a color of your choosing, onto specific spots with the Paint brush.
 // It also acts as a collider, so rigidbodies stand on it and raycasts hit it. Sculpt it in the Inspector, or from a script
 // with Sculpt, SetHeight and the generators; scripts can read it with HeightAt and NormalAt.
-public sealed class Terrain : Collider
+public sealed partial class Terrain : Collider
 {
     public const int MinResolution = 17;
     public const int MaxResolution = 513;

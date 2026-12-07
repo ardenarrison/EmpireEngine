@@ -32,6 +32,7 @@
   <li><strong>The class name must match the file name</strong>: <code>Mover</code> lives in <code>Scripts/Mover.cs</code>.</li>
   <li>It extends <code>Behaviour</code>. (A class that extends <code>Component</code> instead becomes a <a href="custom-components.html">custom component</a>.)</li>
   <li>Don't put it in a namespace: the editor finds scripts by class name.</li>
+  <li>A class can't be named after a C# keyword. If you type one, such as <code>class</code>, when creating a script, the editor puts <code>_</code> in front.</li>
   <li><code>System</code>, <code>System.Collections.Generic</code>, <code>System.Linq</code>, <code>System.Numerics</code>, <code>Engine.Core.Scene</code> and <code>Engine.Core.Scripting</code> are already imported.</li>
 </ul>
 

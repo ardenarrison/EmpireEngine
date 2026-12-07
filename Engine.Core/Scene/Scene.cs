@@ -14,10 +14,22 @@ public sealed class Scene
     // Rigid body physics for this scene. Stepped by SceneUpdate while the scene plays.
     public Physics.PhysicsWorld Physics { get; } = new();
     public IEnumerable<SceneObject> All => _all;
+
+    // The same objects as a list, for loops that run every frame: indexing it makes no garbage, which foreach over All does.
+    public IReadOnlyList<SceneObject> Objects => _all;
     public IEnumerable<SceneObject> Roots => _all.Where(o => o.Parent is null);
 
     // Every object with each parent directly followed by its children, then their children, and so on.
-    public IEnumerable<SceneObject> InHierarchyOrder => Roots.SelectMany(Subtree);
+    public IEnumerable<SceneObject> InHierarchyOrder
+    {
+        get
+        {
+            var list = new List<SceneObject>(_all.Count);
+            for (int i = 0; i < _all.Count; i++)
+                if (_all[i].Parent is null) AddSubtree(list, _all[i]);
+            return list;
+        }
+    }
 
     public void Add(SceneObject obj, SceneObject? parent = null)
     {
@@ -114,11 +126,19 @@ public sealed class Scene
         return true;
     }
 
-    public static IEnumerable<SceneObject> Subtree(SceneObject root)
+    // The object and everything under it, each parent before its children. A list made on the spot, so changing the scene while
+    // looping over it is safe, and a deep hierarchy costs one visit per object rather than one per level.
+    public static List<SceneObject> Subtree(SceneObject root)
     {
-        yield return root;
-        foreach (var child in root.Children)
-            foreach (var d in Subtree(child))
-                yield return d;
+        var list = new List<SceneObject>();
+        AddSubtree(list, root);
+        return list;
+    }
+
+    private static void AddSubtree(List<SceneObject> list, SceneObject obj)
+    {
+        list.Add(obj);
+        for (int i = 0; i < obj.Children.Count; i++)
+            AddSubtree(list, obj.Children[i]);
     }
 }

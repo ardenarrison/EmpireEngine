@@ -91,6 +91,17 @@ public static class SceneSerializer
         public string? NormalMap { get; set; }
         public float? NormalStrength { get; set; }    // left out at 1
         public float? TextureTiling { get; set; }     // left out at 1
+        public bool? TreeCollision { get; set; }      // left out when off
+        public List<TerrainTreeRecord>? Trees { get; set; }
+    }
+
+    // The trees of one model on a terrain (x, y, z, yaw, scale for each; compressed, base64).
+    private sealed class TerrainTreeRecord
+    {
+        public string Model { get; set; } = "";
+        public float[]? TrunkCenter { get; set; }
+        public float[]? TrunkSize { get; set; }
+        public string? Data { get; set; }
     }
 
     private sealed class ComponentRecord
@@ -197,7 +208,7 @@ public static class SceneSerializer
     public static void Save(Scene.Scene scene, string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        File.WriteAllText(path, ToJson(scene));
+        SafeFile.WriteAllText(path, ToJson(scene));
     }
 
     // The scene as the JSON text Save writes. The Editor compares this with the last saved copy to detect unsaved edits.
@@ -277,7 +288,7 @@ public static class SceneSerializer
     {
         var node = JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? throw new InvalidDataException($"Empty scene: {path}");
         node["settings"] = JsonSerializer.SerializeToNode(ToSettingsRecord(settings, gravity), Options);
-        File.WriteAllText(path, node.ToJsonString(Options));
+        SafeFile.WriteAllText(path, node.ToJsonString(Options));
     }
 
     // Copies source and everything under it into the scene, next to source (same parent), with new ids.
@@ -313,7 +324,7 @@ public static class SceneSerializer
             file.Objects.Add(ToRecord(obj));
         file.Objects[0].Parent = null;   // whatever the root is under in the scene isn't in the prefab
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        File.WriteAllText(path, JsonSerializer.Serialize(file, Options));
+        SafeFile.WriteAllText(path, JsonSerializer.Serialize(file, Options));
     }
 
     // Adds a new copy of a prefab to the scene, as it was saved, and returns its root. Each copy has new ids, so a script value
@@ -599,6 +610,14 @@ public static class SceneSerializer
                             NormalMap = terrain.NormalMap.Length > 0 ? terrain.NormalMap : null,
                             NormalStrength = terrain.NormalStrength != 1f ? terrain.NormalStrength : null,
                             TextureTiling = terrain.TextureTiling != 1f ? terrain.TextureTiling : null,
+                            TreeCollision = terrain.TreeCollision ? true : null,
+                            Trees = terrain.TreeBatches.Count == 0 ? null : terrain.TreeBatches.Select(batch => new TerrainTreeRecord
+                            {
+                                Model = batch.Model,
+                                TrunkCenter = [batch.TrunkCenter.X, batch.TrunkCenter.Y, batch.TrunkCenter.Z],
+                                TrunkSize = [batch.TrunkSize.X, batch.TrunkSize.Y, batch.TrunkSize.Z],
+                                Data = terrain.TreesData(batch),
+                            }).ToList(),
                             Layers = terrain.Layers.Select((layer, i) => new TerrainLayerRecord
                             {
                                 Name = layer.Name,
@@ -893,6 +912,9 @@ public static class SceneSerializer
                         NormalStrength = data.NormalStrength ?? 1f, TextureTiling = data.TextureTiling ?? 1f,
                     };
                     terrain.LoadHeights(data.Resolution, data.Heights);
+                    terrain.TreeCollision = data.TreeCollision ?? false;
+                    foreach (var trees in data.Trees ?? new())
+                        terrain.LoadTrees(trees.Model ?? "", Vec3(trees.TrunkCenter, Vector3.Zero), Vec3(trees.TrunkSize, Vector3.Zero), trees.Data);
                     foreach (var layer in data.Layers ?? new())
                         terrain.LoadLayer(layer.Name ?? "Layer", Vec3(layer.Color, Vector3.One), layer.Weights);
                     o.Components.Add(terrain);
