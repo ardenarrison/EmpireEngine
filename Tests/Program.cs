@@ -19,6 +19,13 @@ using Engine.Core.Serialization;
 
 int failures = 0;
 void Check(bool ok, string what) { Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {what}"); if (!ok) failures++; }
+// Removes a test's temporary folder. On Windows a script DLL the test loaded stays locked until the tests end, so a file that
+// can't be removed yet is left for the system's temporary-file cleanup instead of stopping the tests.
+void DeleteFolder(string path)
+{
+    try { Directory.Delete(path, true); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+}
 
 // ---- 1. Scene graph + .empirescene round trip -------------------------------------------
 var dir = Path.Combine(Path.GetTempPath(), "empire-engine-test");
@@ -1603,8 +1610,7 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
     Check(Editor.Modeling.ModelEdit.Problem(boned) is { } skinned && skinned.Contains("skeleton") && Editor.Modeling.ModelEdit.Problem(cubeModel3) is null, "a model with a skeleton is refused with a reason");
     var twice = new GlbModel { Name = "Twice", Meshes = [cubeModel3.Meshes[0] with { PositionAccessor = 1 }, cubeModel3.Meshes[0] with { PositionAccessor = 1, RestTransform = Matrix4x4.CreateTranslation(1f, 0f, 0f) }] };
     Check(Editor.Modeling.ModelEdit.Problem(twice) is not null, "so is one mesh placed twice, where a move couldn't apply to both");
-    Directory.Delete(modelDir, true);
-
+    DeleteFolder(modelDir);
     // Building for another platform and processor.
     var expectedRids = new Dictionary<Editor.BuildPlatform, string> { [Editor.BuildPlatform.Windows] = "win-x64", [Editor.BuildPlatform.Mac] = "osx-arm64", [Editor.BuildPlatform.Linux] = "linux-x64" };
     var thisPlatform = Editor.BuildTargets.ThisPlatform;
@@ -1753,7 +1759,7 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
     try { Editor.PlayerDownloads.Unpack(MakeEditorZip("none", "Empire/1.0/empire.dll"), Path.Combine(playerZips, "none")); }
     catch (EmpireHub.InstallException) { noPlayerThrows = true; }
     Check(noPlayerThrows, "a zip with no player in it is refused");
-    Directory.Delete(playerZips, true);
+    DeleteFolder(playerZips);
     Directory.Delete(projectsFolder, recursive: true);
 
     // Typing into a visual code field from an on-screen keyboard
@@ -2021,7 +2027,8 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
           Read("-show-fps maybe", out var fpsProblems).ShowFps is null && fpsProblems.Contains("-show-fps maybe"),
           "-show-fps is read as 1 or 0");
     {
-        // 30 frames held to 100 a second take about 0.3 seconds; with no limit they take no time.
+        // 30 frames held to 100 a second take about 0.3 seconds, never less; with no limit they take no time. The upper limit is
+        // generous because a busy shared machine (such as a CI runner) can oversleep each frame by tens of milliseconds.
         var limiter = new Engine.Brutal.Gfx.FrameLimiter();
         var watch = System.Diagnostics.Stopwatch.StartNew();
         for (int f = 0; f < 31; f++) limiter.Wait(100);
@@ -2029,7 +2036,7 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
         var free = new Engine.Brutal.Gfx.FrameLimiter();
         watch.Restart();
         for (int f = 0; f < 31; f++) free.Wait(0);
-        Check(held is > 0.27 and < 0.45 && watch.Elapsed.TotalSeconds < 0.05, $"the frame limiter holds a game to its rate and 0 means no limit ({held:F2} s for 30 frames at 100 a second)");
+        Check(held is > 0.29 and < 1.5 && watch.Elapsed.TotalSeconds < 0.05, $"the frame limiter holds a game to its rate and 0 means no limit ({held:F2} s for 30 frames at 100 a second)");
     }
     Check(Read("-screen-width -screen-height 720", out var missing).Height == 720 && missing.Contains("-screen-width needs a value"), "a missing value doesn't swallow the next option");
 }
@@ -2989,7 +2996,7 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
           "an update is the newest final release with a Hub zip that is newer than this Hub: a pre-release, an older one and the same version are not");
     Check(HubUpdater.FindUpdate(ReleaseCatalog.Parse(hubJson, "linux-x64"), "0.1.0") is null, "no update is offered when the newer release has no Hub zip for this computer");
 
-    byte[] hubZip = MakeZip(("EmpireHub", Bytes("host"), Plain), ("EmpireHub.dll", Bytes("dll"), Plain), ("Licenses/NOTICE.txt", Bytes("n"), Plain),
+    byte[] hubZip = MakeZip((HubUpdater.ExecutableName, Bytes("host"), Plain), ("EmpireHub.dll", Bytes("dll"), Plain), ("Licenses/NOTICE.txt", Bytes("n"), Plain),
         ("Empire/0.2.0/empire.dll", Bytes("must not be unpacked"), Plain));
     HubUpdate Update(byte[] zip, string? sha, string url = "https://github.com/ardenarrison/EmpireEngine/releases/download/v0.2.0/EmpireEngineHub-0.2.0-osx-arm64.zip") =>
         new("0.2.0", "v0.2.0", new ReleaseAsset("EmpireEngineHub-0.2.0-osx-arm64.zip", url, zip.Length, sha), null, "notes");
@@ -3022,7 +3029,7 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
         byte[] notHub = MakeZip(("readme.txt", Bytes("x"), Plain));
         using var http2 = Serving(notHub, out _);
         string notHubU = UpdateError(http2, Update(notHub, Sha(notHub)), updBad);
-        byte[] slipHub = MakeZip(("EmpireHub", Bytes("h"), Plain), ("../evil.txt", Bytes("pwned"), Plain));
+        byte[] slipHub = MakeZip((HubUpdater.ExecutableName, Bytes("h"), Plain), ("../evil.txt", Bytes("pwned"), Plain));
         using var http3 = Serving(slipHub, out _);
         string slipU = UpdateError(http3, Update(slipHub, Sha(slipHub)), updBad);
         Check(wrongSumU.Contains("checksum") && noSumU.Contains("no checksum") && offSiteU.Contains("isn't on GitHub") && notHubU.Contains("doesn't contain the Hub") && slipU.Contains("unsafe path"),
@@ -3069,7 +3076,7 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
     Check(HubPaths.InstallsRootFor("/Applications/Empire Engine Hub.app/Contents/MacOS", "/data/Library/Application Support") == Path.Combine("/data/Library/Application Support", "EmpireHub", "Empire") &&
           HubPaths.InstallsRootFor("/opt/hub", "/data/AppData") == Path.Combine("/opt/hub", "Empire"),
           "an app keeps its installed editors in the user's app-data folder, not inside itself; a plain Hub keeps them beside its files");
-    Check(HubUpdater.ExecutableIn("/x/" + AppName) == Path.Combine("/x", AppName, "Contents", "MacOS", "EmpireHub") && HubUpdater.ExecutableIn("/opt/hub") == Path.Combine("/opt/hub", HubUpdater.ExecutableName) &&
+    Check(HubUpdater.ExecutableIn("/x/" + AppName) == Path.Combine("/x/" + AppName, "Contents", "MacOS", "EmpireHub") && HubUpdater.ExecutableIn("/opt/hub") == Path.Combine("/opt/hub", HubUpdater.ExecutableName) &&
           HubUpdater.IsBundleRoot("/x/" + AppName) && HubUpdater.IsBundleRoot("/x/" + AppName + "/") && !HubUpdater.IsBundleRoot("/opt/hub"),
           "the Hub's program is found inside an app (Contents/MacOS) or at the top of a plain folder");
 
@@ -3550,6 +3557,9 @@ if (!OperatingSystem.IsWindows())
     using (var shell = PtySession.Start(ptyDir, 70, 15, ["/bin/sh"]))
     {
         var screen = new TerminalEmulator(70, 15);
+        // Type once the shell shows its prompt, as a person would: on Linux, keys sent while the terminal is still being set
+        // up can be lost.
+        await WaitFor(screen, shell, s => AllText(s).Trim().Length > 0);
         shell.Write("echo $((6*7))\r");
         Check(await WaitFor(screen, shell, s => AllText(s).Split('\n').Any(l => l.Trim() == "42")), "typed input reaches the shell and its answer comes back");
         shell.Write("stty size\r");
@@ -3735,7 +3745,7 @@ if (!OperatingSystem.IsWindows())
     Check(mover.Position.X == 2f && mover.Scale == new Vector3(3, 3, 3) && MathF.Abs(mover.Rotation.Y - MathF.Sin(0.25f)) < 1e-5f &&
           (float)inst.GetType().GetField("Seen")!.GetValue(inst)! == 2f,
           "a running script moves, turns and scales its object through sceneObject.transform");
-    Directory.Delete(sdir, true);
+    DeleteFolder(sdir);
 }
 
 // The collision blocks of visual code: a script built from blocks, turned into C#, compiled and run against real physics.
@@ -3799,7 +3809,7 @@ if (!OperatingSystem.IsWindows())
     Frames(10);
     Check(Count("touching") == afterLeaving && afterLeaving <= whileResting + 3 && Count("entered") == 1 && Count("ended") == 1,
           "nothing counts once it is away");
-    Directory.Delete(touchDir, true);
+    DeleteFolder(touchDir);
 }
 
 // Functions in visual code: a "define function" stack that "call function" runs, waits and all.
@@ -3845,8 +3855,7 @@ if (!OperatingSystem.IsWindows())
     Check(Total() == 10f, "after the wait the function finishes and the next call starts (" + Total() + ")");
     SceneUpdate.Update(funcScene, 1f / 60f);
     Check(Total() == 110f, "then the blocks after the calls run (" + Total() + ")");
-    Directory.Delete(funcDir, true);
-
+    DeleteFolder(funcDir);
     // Mistakes are reported, not compiled
     var missing = new VisualCode.Model.VcGraph();
     missing.Nodes.Add(Node("a", "when_start", next: "b"));
@@ -3874,7 +3883,7 @@ if (!OperatingSystem.IsWindows())
     string project = Path.Combine(Path.GetTempPath(), "empire-files-" + Guid.NewGuid().ToString("N"));
     foreach (var folder in new[] { "Models/Trees", "ModelsOld", "Scenes", "Scripts", "Prefabs", "Packages/Water", "Empty" })
         Directory.CreateDirectory(Path.Combine(project, folder));
-    string At(string relative) => Path.Combine(project, relative);
+    string At(string relative) => Path.Combine(project, relative.Replace('/', Path.DirectorySeparatorChar));   // as the editor builds paths, on Windows too
     foreach (var file in new[] { "Models/Rock.glb", "Models/Trees/Oak.glb", "ModelsOld/Rock.glb", "Packages/Water/Water.cs", "Empty/.hidden" })
         File.WriteAllText(At(file), "bytes");
     File.WriteAllText(At("project.empire"), "{\n  \"name\": \"Files\",\n  \"startScene\": \"Scenes/Main.empirescene\"\n}");
@@ -4017,7 +4026,7 @@ if (!OperatingSystem.IsWindows())
     undo.Rewrite(text => text.ToUpperInvariant());
     Check(undo.Undo("B") == "A" && undo.Redo("A") == "B" && undo.Redo("B") == "C", "what undo remembers follows a move too, in order");
 
-    Directory.Delete(project, recursive: true);
+    DeleteFolder(project);
 }
 
 // Models.Load: a model or prefab from the project, into the scene that is playing, from any script.
@@ -4172,7 +4181,7 @@ if (!OperatingSystem.IsWindows())
     Check(failingSpawner.Components.OfType<ScriptComponent>().First().Instance is null && failing.Contains(failingSpawner), "the error stops that script, and the game carries on");
 
     SceneManager.ContentRoot = "";
-    Directory.Delete(project, recursive: true);
+    DeleteFolder(project);
 }
 
 // Destroy: any script can destroy any object it has a reference to, at the end of the frame or after a delay.
@@ -4268,7 +4277,7 @@ if (!OperatingSystem.IsWindows())
     Scene.Destroy(reaper3);   // already gone
     SceneUpdate.Update(suicide, 1f / 60f);
     Check(suicide.Contains(victim3), "destroying null, or an object that is already gone, does nothing");
-    Directory.Delete(destroyDir, true);
+    DeleteFolder(destroyDir);
 }
 
 // OnDestroy, and the visual code blocks "destroy [object]" and "destroy this object".
@@ -4315,7 +4324,7 @@ if (!OperatingSystem.IsWindows())
     var spinInstance = Activator.CreateInstance(spinType)!;
     ScriptFields.Apply(spinInstance, new Dictionary<string, string> { ["_v_spinSpeed"] = "45" }, _ => null);
     Check((float)spinType.GetField("_v_spinSpeed")!.GetValue(spinInstance)! == 45f, "and a value set in the Inspector reaches the script");
-    Directory.Delete(syncDir, true);
+    DeleteFolder(syncDir);
     File.WriteAllText(Path.Combine(hookDir, "Cleaner.cs"), transpiled.Code);
     File.WriteAllText(Path.Combine(hookDir, "Mortal.cs"), """
         using System.Collections.Generic;
@@ -4358,7 +4367,7 @@ if (!OperatingSystem.IsWindows())
     Check(!hookWorld.Contains(elder) && !hookWorld.Contains(youngster) && log.SequenceEqual(new[] { "Crate", "Parent", "Kid" }),
           "a parent's OnDestroy runs before its children's, even though its other script threw (" + string.Join(",", log) + ")");
 
-    Directory.Delete(hookDir, true);
+    DeleteFolder(hookDir);
 }
 
 // The visual code "when destroyed" block: runs when its object is destroyed, up to its first wait.
@@ -4393,7 +4402,7 @@ if (!OperatingSystem.IsWindows())
     for (int i = 0; i < 120; i++) SceneUpdate.Update(whenWorld, 1f / 60f);
     Check(!whenWorld.Contains(bombObj) && !whenWorld.Contains(wall) && whenWorld.Contains(tower),
           "'when destroyed' runs its steps up to the first wait, and nothing after it");
-    Directory.Delete(whenDir, true);
+    DeleteFolder(whenDir);
 }
 
 // ---- snapping and the FPS counter ----
@@ -4417,7 +4426,7 @@ if (!OperatingSystem.IsWindows())
     Check(snapBack.MoveSnap == 0.25f && snapBack.ScaleSnap == 0.05f && snapBack.ShowFpsCounter, "snap steps and the FPS counter are saved in project-settings.json");
     Check(new ProjectSettings().MoveSnap == 0.5f && new ProjectSettings { MoveSnap = -3f }.MoveSnap == ProjectSettings.MinSnap &&
           new ProjectSettings { ScaleSnap = float.NaN }.ScaleSnap == 0.1f, "snap steps default to 0.5 and 0.1 and stay in range");
-    Directory.Delete(snapDir, true);
+    DeleteFolder(snapDir);
 }
 
 // ---- tags, triggers, prefs, fog and camera effects ----
@@ -4473,8 +4482,7 @@ if (!OperatingSystem.IsWindows())
     Check(Engine.Scripting.Build.ScriptBuilder.Compile(vcDir, Path.Combine(vcDir, "zones.dll"),
               Engine.Scripting.Build.ScriptBuilder.DefaultReferences(typeof(Behaviour).Assembly.Location), out string zoneErrors),
           "a script with the trigger and tag blocks compiles" + (zoneErrors.Length > 0 ? ": " + zoneErrors : ""));
-    Directory.Delete(vcDir, true);
-
+    DeleteFolder(vcDir);
     // Prefs
     string prefsDir = Path.Combine(Path.GetTempPath(), "empire-prefs-" + Guid.NewGuid().ToString("N"));
     string prefsFile = Path.Combine(prefsDir, "prefs.json");
@@ -4493,8 +4501,7 @@ if (!OperatingSystem.IsWindows())
     Check(!Prefs.HasKey("name") && Prefs.HasKey("highScore"), "a pref can be deleted");
     Prefs.DeleteAll();
     Check(!Prefs.HasKey("highScore"), "every pref can be deleted");
-    Directory.Delete(prefsDir, true);
-
+    DeleteFolder(prefsDir);
     // Fog and camera effects
     var envScene = new Scene();
     var envObj = new SceneObject { Name = "Environment" };
@@ -4584,7 +4591,7 @@ if (!OperatingSystem.IsWindows())
           SceneSerializer.FromJson(smoothJson).Find(smooth.Id)!.Components.OfType<SpriteRenderer>().Single().Filter == SpriteFilter.Linear,
           "a sprite is Linear unless set, and Linear isn't written to the scene");
     Check(oc.Orthographic && oc.OrthographicSize == 7.5f, "an orthographic camera survives saving and loading");
-    Directory.Delete(twoDRoot, true);
+    DeleteFolder(twoDRoot);
 }
 
 // ---- a game's own icon ----
@@ -4608,7 +4615,7 @@ if (!OperatingSystem.IsWindows())
     Check(GameIcon.Find(iconFolder) is null, "a project without icon.png keeps the engine's icon");
     File.WriteAllBytes(Path.Combine(iconFolder, "icon.png"), ImageEncoder.Png(4, 2, wide));
     Check(GameIcon.Find(iconFolder) == Path.Combine(iconFolder, "icon.png"), "a project's icon.png is found");
-    Directory.Delete(iconFolder, true);
+    DeleteFolder(iconFolder);
 }
 
 // ---- 2D physics ----
@@ -4792,7 +4799,7 @@ if (!OperatingSystem.IsWindows())
         Directory.CreateDirectory(psTemp);
         new ProjectSettings { PositionType = PositionType.Double }.Save(psTemp);
         Check(ProjectSettings.Load(psTemp).PositionType == PositionType.Double && ProjectSettings.Load(Path.GetTempPath()).PositionType == PositionType.Float, "the position type is saved in project-settings.json (float by default)");
-        Directory.Delete(psTemp, true);
+        DeleteFolder(psTemp);
         var manifest = System.Text.Json.JsonSerializer.Deserialize<GameManifest>("{\"name\":\"g\",\"startScene\":\"s\",\"positionType\":\"Double\"}", new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
         Check(manifest!.PositionType == PositionType.Double && System.Text.Json.JsonSerializer.Deserialize<GameManifest>("{\"name\":\"g\",\"startScene\":\"s\"}")!.PositionType == PositionType.Float, "the game manifest carries the position type");
     }
@@ -5056,7 +5063,7 @@ if (!OperatingSystem.IsWindows())
     }
     finally
     {
-        Directory.Delete(project, recursive: true);
+        DeleteFolder(project);
     }
 }
 

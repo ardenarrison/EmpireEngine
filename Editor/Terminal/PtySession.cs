@@ -99,7 +99,9 @@ internal sealed class UnixPty : PtySession
         string[] scriptArgs = OperatingSystem.IsMacOS()
             ? ["-q", "/dev/null", "/bin/sh", "-c", init]
             : ["-q", "-f", "-e", "-c", init, "/dev/null"];
-        string watchdog = $"{Quote(script)} {string.Join(' ', scriptArgs.Select(Quote))} <&0 & s=$!; " +
+        // Keys reach `script` through this shell's input. A background command's input is /dev/null in shells like dash (Ubuntu's
+        // /bin/sh) even with `<&0`, so the input is first kept as fd 3 and handed over from there.
+        string watchdog = $"exec 3<&0; {Quote(script)} {string.Join(' ', scriptArgs.Select(Quote))} <&3 3<&- & s=$!; exec 3<&-; " +
                           $"while kill -0 {Environment.ProcessId} 2>/dev/null && kill -0 $s 2>/dev/null; do sleep 1; done; " +
                           $"kill -TERM $s 2>/dev/null; sleep 1; kill -KILL $s 2>/dev/null; wait $s; r=$?; rm -f {Quote(_ttyFile)}; exit $r";
 
