@@ -59,7 +59,8 @@ public sealed class SpriteDrawer(Func<string, ImageData> loadImage)
         if (_failed.Contains(key)) return null;
         try
         {
-            model = SpriteMesh.Build(loadImage(sprite.Sprite), SpriteRenderer.ClampPixelsPerUnit(sprite.PixelsPerUnit), sprite.FlipX, sprite.FlipY);
+            model = SpriteMesh.Build(loadImage(sprite.Sprite), SpriteRenderer.ClampPixelsPerUnit(sprite.PixelsPerUnit), sprite.FlipX, sprite.FlipY,
+                sprite.Filter == SpriteFilter.Nearest);
             _models[key] = model;
             return model;
         }
@@ -72,5 +73,5 @@ public sealed class SpriteDrawer(Func<string, ImageData> loadImage)
     }
 
     private static string Key(SpriteRenderer sprite) =>
-        FormattableString.Invariant($"sprite:{sprite.Sprite}|{SpriteRenderer.ClampPixelsPerUnit(sprite.PixelsPerUnit)}|{sprite.FlipX}|{sprite.FlipY}");
+        FormattableString.Invariant($"sprite:{sprite.Sprite}|{SpriteRenderer.ClampPixelsPerUnit(sprite.PixelsPerUnit)}|{sprite.FlipX}|{sprite.FlipY}|{sprite.Filter}");
 }

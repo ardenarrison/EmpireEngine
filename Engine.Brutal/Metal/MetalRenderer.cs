@@ -300,7 +300,7 @@ public sealed class MetalRenderer : ISceneRenderer
         SceneShading.WriteMeshConstants(_push, MeshWorld(draw, mesh, meshIndex), _viewProjection, draw.Tint, mesh.Material);
         MetalGpu.Bytes<float>(encoder, _push, SpirvToMsl.PushConstantIndex);
         for (int t = 0; t < mesh.Textures.Length; t++)
-            MetalGpu.FragmentTexture(encoder, mesh.Textures[t], _meshes.Sampler, FirstMaterialIndex + t);
+            MetalGpu.FragmentTexture(encoder, mesh.Textures[t], mesh.Material.NearestFilter ? _meshes.NearestSampler : _meshes.Sampler, FirstMaterialIndex + t);
         MetalGpu.VertexBuffer(encoder, VertexBufferFor(draw, mesh, meshIndex));
         MetalGpu.DrawIndexed(encoder, mesh.IndexCount, mesh.IndexBuffer);
     }

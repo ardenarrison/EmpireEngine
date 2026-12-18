@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Engine.Brutal.Gfx;
+using Engine.Core.Assets;
 using Engine.Core.Rendering;
 using Engine.Core.Serialization;
 using Engine.Core.Scripting;
@@ -137,10 +138,19 @@ public static class ProjectBuilder
             if (restoreExit != 0)
                 return Failed("dotnet restore failed", restoreExit, restoreLog);
 
-            // 2. Publish the Player for this platform, including the runtime.
+            // 2. Publish the Player for this platform, including the runtime. A Windows game whose project has an icon.png gets
+            //    it as its .exe's icon, made into an .ico here.
+            string iconArgument = "";
+            if (platform == BuildPlatform.Windows && GameIcon.Find(content) is { } iconPng && GameIcon.Ico(File.ReadAllBytes(iconPng)) is { } ico)
+            {
+                Directory.CreateDirectory(artifacts);
+                string icoPath = Path.Combine(artifacts, "game-icon.ico");
+                File.WriteAllBytes(icoPath, ico);
+                iconArgument = $" -p:ApplicationIcon=\"{icoPath}\"";
+            }
             var (publishExit, publishLog) = Run("dotnet",
                 $"publish \"{playerProject}\" -c Release -r {rid} --self-contained true --no-restore " +
-                $"--artifacts-path \"{artifacts}\" -p:GameName=\"{name}\" -o \"{outDir}\"", playerDir);
+                $"--artifacts-path \"{artifacts}\" -p:GameName=\"{name}\"{iconArgument} -o \"{outDir}\"", playerDir);
             log = restoreLog + "\n" + publishLog;
             if (publishExit != 0)
                 return Failed("dotnet publish failed", publishExit, log);

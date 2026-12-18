@@ -85,12 +85,16 @@ internal sealed class MetalMeshCache : IDisposable
     // Trilinear filtering with repeat wrapping: how glTF samples by default.
     public nint Sampler { get; }
 
+    // Sharp texels without mipmaps, for materials with NearestFilter (pixel-art sprites).
+    public nint NearestSampler { get; }
+
     public MetalMeshCache(nint device)
     {
         _device = device;
         _white = MetalTexture.Solid(device, 255, 255, 255, 255);
         _flatNormal = MetalTexture.Solid(device, 128, 128, 255, 255);
         Sampler = MetalGpu.Sampler(device, linear: true, mipmaps: true, repeatU: true, repeatV: true);
+        NearestSampler = MetalGpu.Sampler(device, linear: false, mipmaps: false, repeatU: true, repeatV: true);
     }
 
     public void Upload(string key, GlbModel model)
@@ -185,5 +189,6 @@ internal sealed class MetalMeshCache : IDisposable
         _white.Dispose();
         _flatNormal.Dispose();
         ObjC.Release(Sampler);
+        ObjC.Release(NearestSampler);
     }
 }

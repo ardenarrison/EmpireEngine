@@ -56,5 +56,8 @@ if (windowProblems.Length > 0) Console.WriteLine(windowProblems);
 if (window.TargetFrameRate is { } frameRate) Time.targetFrameRate = frameRate;
 
 using var audio = new AudioOutput();
-new BrutalPlayer(assets, Path.Combine(gameData, ShaderPack.FileName), GraphicsApis.Parse(manifest.Graphics)).Run(scene, manifest.Name, window);
+// The game's icon: icon.png from its project folder, copied into GameData/Core with the rest of the project.
+var icon = GameIcon.Find(contentRoot) is { } iconPath ? File.ReadAllBytes(iconPath) : null;
+new BrutalPlayer(assets, Path.Combine(gameData, ShaderPack.FileName), GraphicsApis.Parse(manifest.Graphics)) { IconPng = icon }
+    .Run(scene, manifest.Name, window);
 return 0;

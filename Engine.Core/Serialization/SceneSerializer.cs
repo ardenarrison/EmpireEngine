@@ -146,6 +146,7 @@ public static class SceneSerializer
         public float? PixelsPerUnit { get; set; }
         public bool? FlipX { get; set; }
         public bool? FlipY { get; set; }
+        public string? Filter { get; set; }       // sprites; left out when Linear
         public float? Exposure { get; set; }      // camera effects; each left out at its default
         public float? Contrast { get; set; }
         public float? Vignette { get; set; }
@@ -513,6 +514,7 @@ public static class SceneSerializer
                         PixelsPerUnit = sprite.PixelsPerUnit,
                         FlipX = sprite.FlipX ? true : null,
                         FlipY = sprite.FlipY ? true : null,
+                        Filter = sprite.Filter == SpriteFilter.Linear ? null : sprite.Filter.ToString(),
                     });
                     break;
                 case UiElement ui:
@@ -812,6 +814,7 @@ public static class SceneSerializer
                         PixelsPerUnit = SpriteRenderer.ClampPixelsPerUnit(c.PixelsPerUnit ?? 100f),
                         FlipX = c.FlipX ?? false,
                         FlipY = c.FlipY ?? false,
+                        Filter = Enum.TryParse<SpriteFilter>(c.Filter, ignoreCase: true, out var filter) ? filter : SpriteFilter.Linear,
                     });
                     break;
                 case "Ui":

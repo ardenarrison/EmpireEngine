@@ -2787,12 +2787,17 @@ public sealed class EditorApp
         if (g.ColorEdit("Tint", ref tint) && editing) sprite.Tint = tint;
         float ppu = sprite.PixelsPerUnit;
         if (g.DragFloat("Pixels Per Unit", ref ppu, 1f, 0.01f, 100_000f) && editing) sprite.PixelsPerUnit = SpriteRenderer.ClampPixelsPerUnit(ppu);
+        if (g.Combo("Filter", (int)sprite.Filter, SpriteFilterNames, out int pickedFilter) && editing)
+            sprite.Filter = (SpriteFilter)pickedFilter;
         bool flipX = sprite.FlipX, flipY = sprite.FlipY;
         if (g.Checkbox("Flip X", ref flipX) && editing) sprite.FlipX = flipX;
         if (g.Checkbox("Flip Y", ref flipY) && editing) sprite.FlipY = flipY;
-        g.TextWrapped("Pixels Per Unit is how many of the picture's pixels make one world unit. Sprites show their own colors " +
+        g.TextWrapped("Pixels Per Unit is how many of the picture's pixels make one world unit. Filter: Linear smooths the " +
+                      "picture, Nearest keeps every pixel a sharp square (pixel art). Sprites show their own colors " +
                       "(lights don't change them); nearer the camera is drawn in front.", Gui.DimColor);
     }
+
+    private static readonly string[] SpriteFilterNames = ["Linear (smooth)", "Nearest (pixel art)"];
 
     private void DrawCameraBody(SceneObject obj, CameraComponent cam, bool editing)
     {

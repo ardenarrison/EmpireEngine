@@ -12,6 +12,7 @@ public static class AppIcon
     private const string ResourceName = "Engine.Brutal.EmpireEngineIcon.png";
     private const string MacResourceName = "Engine.Brutal.EmpireEngineIcon-mac.png";
     private const int WindowIconSize = 256;   // what Windows and Linux are given; they scale it for the title bar
+    private const int MacDockIconSize = 1024; // the largest a game's own icon is given to the macOS Dock
 
     // The icon as a PNG file's bytes (1024 x 1024), with a transparent background.
     public static byte[] Png() => Resource(ResourceName);
@@ -26,6 +27,27 @@ public static class AppIcon
         using var copy = new MemoryStream();
         stream.CopyTo(copy);
         return copy.ToArray();
+    }
+
+    // A game's own icon: icon.png in its project folder (GameIcon.FileName). Games without one keep Empire Engine's.
+    // gamePng is that file's bytes, or null. Call it right after the window is made.
+    public static unsafe void Apply(GlfwWindow window, byte[]? gamePng)
+    {
+        if (gamePng is null || GameIcon.Square(gamePng) is not { } square)
+        {
+            Apply(window);
+            return;
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            // The Dock never shows an icon bigger than 1024 pixels, and a smaller picture is quicker to hand over at startup.
+            int dockSize = Math.Min(square.Size, MacDockIconSize);
+            MacDockIcon.Set(ImageEncoder.Png(dockSize, dockSize, GameIcon.Resize(square.Pixels, square.Size, dockSize)));
+            return;
+        }
+        var small = GameIcon.Resize(square.Pixels, square.Size, WindowIconSize);
+        fixed (byte* p = small)
+            window.SetIcon(1, new GlfwImage { Width = WindowIconSize, Height = WindowIconSize, Pixels = p });
     }
 
     // Puts the icon on a window. Call it right after the window is made.

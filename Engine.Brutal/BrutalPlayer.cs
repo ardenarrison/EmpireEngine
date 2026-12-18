@@ -32,6 +32,9 @@ public sealed class BrutalPlayer
         _graphics = GraphicsApis.Resolve(graphics);
     }
 
+    // The game's own icon (its project's icon.png, see GameIcon) as PNG bytes, or null for Empire Engine's.
+    public byte[]? IconPng { get; init; }
+
     // options is how the window opens, from the command line (see WindowOptions); without any, it is a 1280 x 720 window.
     public void Run(Scene scene, string title = "Empire Engine", WindowOptions? options = null)
     {
@@ -48,7 +51,7 @@ public sealed class BrutalPlayer
                 Title = title,
                 Size = new int2(width, height),
             });
-            AppIcon.Apply(window);
+            AppIcon.Apply(window, IconPng);
             var fullscreen = new FullscreenToggle(new int2(width, height));
             if (options.Fullscreen == true) fullscreen.Enter(window, options.HasSize ? new int2(width, height) : null);
             try

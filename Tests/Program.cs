@@ -4557,20 +4557,58 @@ if (!OperatingSystem.IsWindows())
           spriteQuad.Meshes.Single().Material.AlphaBlend, "a 200 x 100 picture at 100 pixels per unit is a 2 x 1 unlit, see-through rectangle");
     var flipped = Engine.Core.Assets.SpriteMesh.Build(picture, 50f, flipX: true);
     Check(flipped.BoundsMax.X == 2f && flipped.Meshes.Single().TexCoords[0] > flipped.Meshes.Single().TexCoords[2], "pixels per unit sizes the sprite, and Flip X mirrors it");
+    var sharp = Engine.Core.Assets.SpriteMesh.Build(picture, 100f, nearest: true);
+    Check(sharp.Meshes.Single().Material.NearestFilter && !spriteQuad.Meshes.Single().Material.NearestFilter,
+          "a Nearest sprite's material is sampled sharp, a Linear one smoothed");
+    Check(sharp.Meshes.Single().TexCoords[0] * 200f < 0.01f && spriteQuad.Meshes.Single().TexCoords[0] * 200f > 0.49f,
+          "a Nearest sprite shows every pixel whole; a Linear one stays half a pixel in from the edge");
 
     var spriteScene = new Scene();
     var hero = new SceneObject { Name = "Hero" };
-    hero.Components.Add(new SpriteRenderer { Sprite = "Sprites/hero.png", Tint = new Vector4(1, 0.5f, 0.5f, 1), PixelsPerUnit = 32f, FlipX = true });
+    hero.Components.Add(new SpriteRenderer { Sprite = "Sprites/hero.png", Tint = new Vector4(1, 0.5f, 0.5f, 1), PixelsPerUnit = 32f, FlipX = true,
+        Filter = SpriteFilter.Nearest });
     var ortho = new SceneObject { Name = "Cam" };
     ortho.Components.Add(new CameraComponent { Orthographic = true, OrthographicSize = 7.5f });
     spriteScene.Add(hero); spriteScene.Add(ortho);
     var spriteBack = SceneSerializer.FromJson(SceneSerializer.ToJson(spriteScene));
     var sr = spriteBack.Find(hero.Id)!.Components.OfType<SpriteRenderer>().Single();
     var oc = spriteBack.Find(ortho.Id)!.Components.OfType<CameraComponent>().Single();
-    Check(sr.Sprite == "Sprites/hero.png" && sr.Tint == new Vector4(1, 0.5f, 0.5f, 1) && sr.PixelsPerUnit == 32f && sr.FlipX && !sr.FlipY,
-          "a sprite survives saving and loading");
+    Check(sr.Sprite == "Sprites/hero.png" && sr.Tint == new Vector4(1, 0.5f, 0.5f, 1) && sr.PixelsPerUnit == 32f && sr.FlipX && !sr.FlipY &&
+          sr.Filter == SpriteFilter.Nearest, "a sprite survives saving and loading");
+    var smoothScene = new Scene();
+    var smooth = new SceneObject { Name = "Smooth" };
+    smooth.Components.Add(new SpriteRenderer { Sprite = "Sprites/sky.png" });
+    smoothScene.Add(smooth);
+    string smoothJson = SceneSerializer.ToJson(smoothScene);
+    Check(!smoothJson.Contains("\"Filter\"", StringComparison.Ordinal) &&
+          SceneSerializer.FromJson(smoothJson).Find(smooth.Id)!.Components.OfType<SpriteRenderer>().Single().Filter == SpriteFilter.Linear,
+          "a sprite is Linear unless set, and Linear isn't written to the scene");
     Check(oc.Orthographic && oc.OrthographicSize == 7.5f, "an orthographic camera survives saving and loading");
     Directory.Delete(twoDRoot, true);
+}
+
+// ---- a game's own icon ----
+{
+    // A wide red image, 4 x 2: made square on a transparent background, without stretching.
+    var wide = new byte[4 * 2 * 4];
+    for (int i = 0; i < 8; i++) { wide[i * 4] = 255; wide[i * 4 + 3] = 255; }
+    var square = GameIcon.Square(ImageEncoder.Png(4, 2, wide));
+    Check(square is { Size: 4 } s && s.Pixels[3] == 0 && s.Pixels[(1 * 4 + 0) * 4 + 3] == 255 && s.Pixels[(3 * 4 + 3) * 4 + 3] == 0,
+          "a game icon that isn't square is centered on a transparent square");
+    Check(GameIcon.Square([1, 2, 3]) is null, "a game icon that isn't an image is ignored");
+    var half = GameIcon.Resize(square!.Value.Pixels, 4, 2);
+    Check(half[3] == 128 && half[0] == 255, "shrinking a game icon averages coverage and keeps edge colors");
+    var big = GameIcon.Resize(square.Value.Pixels, 4, 8);
+    Check(big.Length == 8 * 8 * 4 && big[(2 * 8 + 0) * 4 + 3] == 255 && big[(1 * 8 + 0) * 4 + 3] == 0, "growing a game icon keeps its pixels sharp");
+    var ico = GameIcon.Ico(ImageEncoder.Png(4, 2, wide))!;
+    Check(ico[2] == 1 && ico[4] == 7 && ico[6] == 0 && ico[6 + 16 * 6] == 16 &&
+          BitConverter.ToUInt32(ico, 6 + 16 * 6 + 12) + BitConverter.ToUInt32(ico, 6 + 16 * 6 + 8) == ico.Length,
+          "a game icon makes a Windows .ico from 256 down to 16 pixels");
+    var iconFolder = Directory.CreateTempSubdirectory("empire-icon").FullName;
+    Check(GameIcon.Find(iconFolder) is null, "a project without icon.png keeps the engine's icon");
+    File.WriteAllBytes(Path.Combine(iconFolder, "icon.png"), ImageEncoder.Png(4, 2, wide));
+    Check(GameIcon.Find(iconFolder) == Path.Combine(iconFolder, "icon.png"), "a project's icon.png is found");
+    Directory.Delete(iconFolder, true);
 }
 
 // ---- 2D physics ----
