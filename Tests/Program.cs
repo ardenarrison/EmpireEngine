@@ -3883,7 +3883,7 @@ if (!OperatingSystem.IsWindows())
     string project = Path.Combine(Path.GetTempPath(), "empire-files-" + Guid.NewGuid().ToString("N"));
     foreach (var folder in new[] { "Models/Trees", "ModelsOld", "Scenes", "Scripts", "Prefabs", "Packages/Water", "Empty" })
         Directory.CreateDirectory(Path.Combine(project, folder));
-    string At(string relative) => Path.Combine(project, relative);
+    string At(string relative) => Path.Combine(project, relative.Replace('/', Path.DirectorySeparatorChar));   // as the editor builds paths, on Windows too
     foreach (var file in new[] { "Models/Rock.glb", "Models/Trees/Oak.glb", "ModelsOld/Rock.glb", "Packages/Water/Water.cs", "Empty/.hidden" })
         File.WriteAllText(At(file), "bytes");
     File.WriteAllText(At("project.empire"), "{\n  \"name\": \"Files\",\n  \"startScene\": \"Scenes/Main.empirescene\"\n}");
