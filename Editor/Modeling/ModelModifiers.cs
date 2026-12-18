@@ -417,13 +417,14 @@ public sealed class DecimateModifier : ModelModifier
         var stamps = new int[points.Count];
         var queue = new PriorityQueue<(int A, int B, int StampA, int StampB), double>();
 
+        // The joined point goes where one of the two already is, whichever changes the shape less. Every point left is then one of
+        // the original points, so a curved surface keeps its size; a point between them (such as the middle of the edge) would sit
+        // inside the curve, and the mesh would shrink a little more with each collapse.
         (Vector3 At, double Cost) Best(int a, int b)
         {
-            var middle = (points[a] + points[b]) * 0.5f;
             double atA = quadrics[a].Error(points[a], quadrics[b]);
             double atB = quadrics[a].Error(points[b], quadrics[b]);
-            double atMiddle = quadrics[a].Error(middle, quadrics[b]);
-            return atMiddle <= atA && atMiddle <= atB ? (middle, atMiddle) : atA <= atB ? (points[a], atA) : (points[b], atB);
+            return atA <= atB ? (points[a], atA) : (points[b], atB);
         }
         void Enqueue(int a, int b) => queue.Enqueue((a, b, stamps[a], stamps[b]), Best(a, b).Cost);
 

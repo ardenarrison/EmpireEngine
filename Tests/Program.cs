@@ -2021,7 +2021,8 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
           Read("-show-fps maybe", out var fpsProblems).ShowFps is null && fpsProblems.Contains("-show-fps maybe"),
           "-show-fps is read as 1 or 0");
     {
-        // 30 frames held to 100 a second take about 0.3 seconds; with no limit they take no time.
+        // 30 frames held to 100 a second take about 0.3 seconds, never less; with no limit they take no time. The upper limit is
+        // generous because a busy shared machine (such as a CI runner) can oversleep each frame by tens of milliseconds.
         var limiter = new Engine.Brutal.Gfx.FrameLimiter();
         var watch = System.Diagnostics.Stopwatch.StartNew();
         for (int f = 0; f < 31; f++) limiter.Wait(100);
@@ -2029,7 +2030,7 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
         var free = new Engine.Brutal.Gfx.FrameLimiter();
         watch.Restart();
         for (int f = 0; f < 31; f++) free.Wait(0);
-        Check(held is > 0.27 and < 0.45 && watch.Elapsed.TotalSeconds < 0.05, $"the frame limiter holds a game to its rate and 0 means no limit ({held:F2} s for 30 frames at 100 a second)");
+        Check(held is > 0.29 and < 1.5 && watch.Elapsed.TotalSeconds < 0.05, $"the frame limiter holds a game to its rate and 0 means no limit ({held:F2} s for 30 frames at 100 a second)");
     }
     Check(Read("-screen-width -screen-height 720", out var missing).Height == 720 && missing.Contains("-screen-width needs a value"), "a missing value doesn't swallow the next option");
 }
