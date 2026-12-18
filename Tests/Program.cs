@@ -2990,7 +2990,7 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
           "an update is the newest final release with a Hub zip that is newer than this Hub: a pre-release, an older one and the same version are not");
     Check(HubUpdater.FindUpdate(ReleaseCatalog.Parse(hubJson, "linux-x64"), "0.1.0") is null, "no update is offered when the newer release has no Hub zip for this computer");
 
-    byte[] hubZip = MakeZip(("EmpireHub", Bytes("host"), Plain), ("EmpireHub.dll", Bytes("dll"), Plain), ("Licenses/NOTICE.txt", Bytes("n"), Plain),
+    byte[] hubZip = MakeZip((HubUpdater.ExecutableName, Bytes("host"), Plain), ("EmpireHub.dll", Bytes("dll"), Plain), ("Licenses/NOTICE.txt", Bytes("n"), Plain),
         ("Empire/0.2.0/empire.dll", Bytes("must not be unpacked"), Plain));
     HubUpdate Update(byte[] zip, string? sha, string url = "https://github.com/ardenarrison/EmpireEngine/releases/download/v0.2.0/EmpireEngineHub-0.2.0-osx-arm64.zip") =>
         new("0.2.0", "v0.2.0", new ReleaseAsset("EmpireEngineHub-0.2.0-osx-arm64.zip", url, zip.Length, sha), null, "notes");
@@ -3023,7 +3023,7 @@ Directory.CreateDirectory(Path.Combine(projectDir, "Scenes"));
         byte[] notHub = MakeZip(("readme.txt", Bytes("x"), Plain));
         using var http2 = Serving(notHub, out _);
         string notHubU = UpdateError(http2, Update(notHub, Sha(notHub)), updBad);
-        byte[] slipHub = MakeZip(("EmpireHub", Bytes("h"), Plain), ("../evil.txt", Bytes("pwned"), Plain));
+        byte[] slipHub = MakeZip((HubUpdater.ExecutableName, Bytes("h"), Plain), ("../evil.txt", Bytes("pwned"), Plain));
         using var http3 = Serving(slipHub, out _);
         string slipU = UpdateError(http3, Update(slipHub, Sha(slipHub)), updBad);
         Check(wrongSumU.Contains("checksum") && noSumU.Contains("no checksum") && offSiteU.Contains("isn't on GitHub") && notHubU.Contains("doesn't contain the Hub") && slipU.Contains("unsafe path"),
@@ -3551,6 +3551,9 @@ if (!OperatingSystem.IsWindows())
     using (var shell = PtySession.Start(ptyDir, 70, 15, ["/bin/sh"]))
     {
         var screen = new TerminalEmulator(70, 15);
+        // Type once the shell shows its prompt, as a person would: on Linux, keys sent while the terminal is still being set
+        // up can be lost.
+        await WaitFor(screen, shell, s => AllText(s).Trim().Length > 0);
         shell.Write("echo $((6*7))\r");
         Check(await WaitFor(screen, shell, s => AllText(s).Split('\n').Any(l => l.Trim() == "42")), "typed input reaches the shell and its answer comes back");
         shell.Write("stty size\r");
