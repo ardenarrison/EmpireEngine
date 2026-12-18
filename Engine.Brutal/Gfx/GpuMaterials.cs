@@ -22,6 +22,7 @@ public sealed unsafe class GpuMaterials : IDisposable
 
     public VkDescriptorSetLayout SetLayout { get; }
     public VkSampler Sampler { get; }
+    public VkSampler NearestSampler { get; }   // sharp texels, no mipmaps: materials with NearestFilter (pixel-art sprites)
 
     public GpuMaterials(VulkanContext ctx)
     {
@@ -43,6 +44,14 @@ public sealed unsafe class GpuMaterials : IDisposable
             MaxLod = 16f,
         };
         Sampler = _device.CreateSampler(in samplerInfo, null);
+        var nearestInfo = samplerInfo with
+        {
+            MagFilter = (VkFilter)0,
+            MinFilter = (VkFilter)0,
+            MipmapMode = (VkSamplerMipmapMode)0,
+            MaxLod = 0f,
+        };
+        NearestSampler = _device.CreateSampler(in nearestInfo, null);
 
         var bindings = new VkDescriptorSetLayoutBinding[TextureSlots];
         for (int i = 0; i < TextureSlots; i++)
@@ -89,10 +98,11 @@ public sealed unsafe class GpuMaterials : IDisposable
             (resolve(material.OcclusionImage) ?? _white).View,
         };
         var images = stackalloc VkDescriptorImageInfo[TextureSlots];
+        var sampler = material.NearestFilter ? NearestSampler : Sampler;
         var writes = new VkWriteDescriptorSet[TextureSlots];
         for (int i = 0; i < TextureSlots; i++)
         {
-            images[i] = new VkDescriptorImageInfo { ImageView = views[i], Sampler = Sampler, ImageLayout = (VkImageLayout)5 };
+            images[i] = new VkDescriptorImageInfo { ImageView = views[i], Sampler = sampler, ImageLayout = (VkImageLayout)5 };
             writes[i] = new VkWriteDescriptorSet
             {
                 DstSet = set,
@@ -109,6 +119,7 @@ public sealed unsafe class GpuMaterials : IDisposable
     public void Dispose()
     {
         _device.DestroySampler(Sampler, null);
+        _device.DestroySampler(NearestSampler, null);
         _device.DestroyDescriptorSetLayout(SetLayout, null);
         _white.Dispose();
         _flatNormal.Dispose();

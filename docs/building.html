@@ -71,7 +71,7 @@ GameData/
   <li>If a script fails to load, the game prints the errors and exits.</li>
 </ul>
 <ul>
-  <li>The game uses Empire Engine's crown icon: on its <code>.exe</code> and taskbar button on Windows, its window on Linux, and in the Dock on macOS.</li>
+  <li>The game's icon: put a PNG named <code>icon.png</code> in the project folder (next to <code>project.empire</code>) and the game uses it, in the Dock on macOS, on its window and taskbar button on Windows and Linux, and as the <code>.exe</code>'s icon on Windows. A picture that isn't square is centered on a transparent square rather than stretched; 512 x 512 or larger looks sharpest. Without one, the game uses Empire Engine's crown. The <code>.exe</code>'s own icon needs an editor run from the engine's source, which builds the game's program; an editor installed by the Hub copies a ready-made program, which keeps the crown on the <code>.exe</code> file (the running game still shows <code>icon.png</code>).</li>
   <li><strong>Every game opens with a splash screen</strong> showing the Empire Engine and BRUTAL logos and BRUTAL's copyright notice, for about 3.5 seconds, before any scene loads or script runs. It can't be turned off or skipped: the BRUTAL License requires the BRUTAL logo in every product built with it. See <a href="#the-splash-screen">below</a>.</li>
   <li>The game's <a href="game-ui.html">UI</a> is drawn over the game view and works exactly as in the editor's play mode. Its font is built into the engine, so there's nothing extra to ship.</li>
 </ul>
